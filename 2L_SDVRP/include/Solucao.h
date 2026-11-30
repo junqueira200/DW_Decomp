@@ -267,7 +267,8 @@ struct Bin
                           bool     fromCp = false,
                           bool     print = false,
                           VectorI *vetSumAreasLeftPtr = nullptr,
-                          StopDataNS::StopData* stopData=nullptr);
+                          StopDataNS::StopData* stopData=nullptr,
+                          bool     onlyFirstStop = false);   // LIFO of the first customer only
 
     void rmItens(const VectorI &vetItensRm, const int tam);
 
@@ -416,9 +417,12 @@ inline __attribute__((always_inline)) bool pontosIguais(const Ponto &p0, const P
     return true;
 }
 
+// onlyFirstStop (multi-drop model 2): the bin is the loading at the first customer of rota;
+// only the items of that customer are checked against the items of the later customers.
 bool checkUnloadingSequence(Bin                                         &bin,
                             Rota                                        &rota,
-                            Eigen::Matrix<int, -1, -1, Eigen::RowMajor> &matSupportItems);
+                            Eigen::Matrix<int, -1, -1, Eigen::RowMajor> &matSupportItems,
+                            bool                                         onlyFirstStop = false);
 
 inline __attribute__((always_inline)) int findPos(Rota &rota, int itemId)
 {

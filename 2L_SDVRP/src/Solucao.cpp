@@ -856,7 +856,8 @@ bool SolucaoNS::Bin::checkFeasibility(Rota    *rota,
                                       bool     fromCp,
                                       bool     print,
                                       VectorI *vetSumAreasLeftPtr,
-                                      StopDataNS::StopData* stopDataPtr)
+                                      StopDataNS::StopData* stopDataPtr,
+                                      bool     onlyFirstStop)
 {
 
     if(vazio() || input.comprimentoAlturaIguais1)
@@ -1135,7 +1136,8 @@ bool SolucaoNS::Bin::checkFeasibility(Rota    *rota,
     bool unloadingSequence = true;
 
     if(rota)
-        unloadingSequence = SolucaoNS::checkUnloadingSequence(*this, *rota, matSupportItems);
+        unloadingSequence =
+            SolucaoNS::checkUnloadingSequence(*this, *rota, matSupportItems, onlyFirstStop);
 
     else if(!input.comprimentoAlturaIguais1)
         std::printf("Unloading Sequence diden't run, route=null\n");
@@ -1455,7 +1457,8 @@ std::ostream &SolucaoNS::operator<<(std::ostream &os, const Bin &bin)
 
 bool SolucaoNS::checkUnloadingSequence(Bin                                         &bin,
                                        Rota                                        &rota,
-                                       Eigen::Matrix<int, -1, -1, Eigen::RowMajor> &matSupportItems)
+                                       Eigen::Matrix<int, -1, -1, Eigen::RowMajor> &matSupportItems,
+                                       bool                                         onlyFirstStop)
 {
     if(!input.lifo)
         return true;
@@ -1464,6 +1467,8 @@ bool SolucaoNS::checkUnloadingSequence(Bin                                      
     {
         Item &itemI = instanciaG.vetItens[bin.vetItemId[i]];
         int   posItemI = findPos(rota, bin.vetItemId[i]);
+        if(onlyFirstStop && posItemI != 1)
+            continue;               // not unloaded at the first customer of rota
         // std::cout<<rota.printRota()<<"\nCliente: "<<itemI.customer<<"; Pos:
         // "<<posItemI<<"\n\n";
         // std::cout<<"ClienteI: "<<itemI.customer<<"\n";

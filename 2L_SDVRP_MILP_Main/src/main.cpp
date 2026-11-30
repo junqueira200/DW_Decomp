@@ -345,7 +345,7 @@ int main(int argc, const char *argv[])
 
     // EXIT_PRINT();
 
-    testeOroloc3D_2();
+    testeOroloc3D_2();   // input.modelType chooses the CP model (2: multi-drop)
 
     const char *PackingErroNames[] = {
         "Geometric", "Lifo  ", "Support", "AxleWights", "LoadBalancing", "Compactness", "Fragility"};

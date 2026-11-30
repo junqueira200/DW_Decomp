@@ -1,4 +1,5 @@
 #include "OPP_CP_3D.h" // must precede c_api.h (global using ParseInputNS clashes with or-tools File)
+#include "OPP_CP_3D2.h"
 #include "TesteOroloc3D.h"
 #include "AxleWeights.h"
 #include "ConstrutivoBin.h"
@@ -408,6 +409,126 @@ void TesteOroloc3D_NS::appendToFile(const std::string &fileName, const std::stri
     file.close();
 }
 
+// Model 2 (--modelType 2): multi-drop loading, feasible at every stop, the items can be moved
+// between stops, minimizing the movement. Solves ContainerLoadingCP_MultDrop and checks the
+// loading of every stop with Bin::checkFeasibility: items in the vehicle at that stop, remaining
+// route (customer of that stop first), LIFO only for the customer served at that stop
+// (onlyFirstStop). Also recomputes the objective from the positions.
+namespace
+{
+struct MultDropResult
+{
+    LoadingStatus              status = LoadingStatus::Invalid;
+    double                     objective = -1.0;   // total movement (model value)
+    double                     bound = 0.0;
+    int                        movedItems = 0;
+    bool                       checkOk = false;
+    std::vector<Array<int, 4>> vetPos0;            // loading at stop 0
+};
+
+MultDropResult solveMultDrop(const ContainerLoading::Algorithms::CPSolverParams &params,
+                             const Container     &container,
+                             std::vector<Cuboid> &cuboids,
+                             const VectorI       &vetItems,
+                             int                  numItems,
+                             Rota                &rota,
+                             Bin                 &binStop,       // work bin for the check
+                             double               timeLimit)
+{
+    MultDropResult res;
+    ContainerLoading::Algorithms::ContainerLoadingCP_MultDrop cp(params,
+                                                               container,
+                                                               cuboids,
+                                                               rota.numPos - 2,
+                                                               LoadingFlag::Complete,
+                                                               input.minSupportArea,
+                                                               timeLimit,
+                                                               input.minLeftSupportArea);
+    res.status = cp.Solve();
+    res.bound = cp.GetBestBound();
+    if(res.status != LoadingStatus::FeasOpt)
+        return res;
+
+    res.objective = cp.GetObjectiveValue();
+
+    // Loading at every stop: vetPos[s][i] = {x, y, z, rot} (rot = -1: not on board)
+    std::vector<std::vector<Array<int, 4>>> vetPos;
+    Vector<double>       fk, fFA, fRA, fTA;
+    std::vector<VectorI> vetSumAreasLeft;
+    cp.PrintSolution(vetPos, fk, fFA, fRA, fTA, vetSumAreasLeft);
+    res.vetPos0 = vetPos[0];
+
+    bool              ok = true;
+    long              objective = 0;
+    std::vector<bool> isMoved(numItems, false);
+
+    // The checker validates one loading: modelType 0 = only at the loading point.
+    const int modelTypeSave = input.modelType;
+    input.modelType = 0;
+
+    for(int s = 0; s < cp.GetNumStops(); ++s)
+    {
+        // Items in the vehicle at stop s, positions of stop s
+        binStop.reset();
+        for(int i = 0; i < numItems; ++i)
+        {
+            if(vetPos[s][i][3] < 0)
+                continue;
+            const int k = binStop.numItens;
+            binStop.vetPosItem[k].set(vetPos[s][i][0], vetPos[s][i][1], vetPos[s][i][2]);
+            binStop.vetRotacao[k] = (InstanceNS::Rotation)vetPos[s][i][3];
+            binStop.vetItemId[k] = vetItems[i];
+            binStop.numItens += 1;
+
+            if(s > 0)
+            {
+                const int dist = std::abs(vetPos[s][i][0] - vetPos[s - 1][i][0]) +
+                                 std::abs(vetPos[s][i][1] - vetPos[s - 1][i][1]) +
+                                 std::abs(vetPos[s][i][2] - vetPos[s - 1][i][2]);
+                objective += dist;
+                if(dist > 0)
+                    isMoved[i] = true;
+            }
+        }
+
+        // Remaining route: depot, customers of stops s, ..., last, depot
+        Rota rotaStop(rota);
+        rotaStop.numPos = rota.numPos - s;
+        for(int k = 1; k < rotaStop.numPos - 1; ++k)
+            rotaStop.vetRota[k] = rota.vetRota[k + s];
+        rotaStop.vetRota[rotaStop.numPos - 1] = rota.vetRota[rota.numPos - 1];
+
+        if(binStop.numItens != (int)cp.GetNumOnBoard(s))
+        {
+            std::printf("  ERROR: stop %d: %d items in the loading, %d in the vehicle\n", s,
+                        binStop.numItens, (int)cp.GetNumOnBoard(s));
+            ok = false;
+        }
+
+        // LIFO: only the customer served at stop s must not be blocked
+        if(!binStop.checkFeasibility(&rotaStop, true, false, nullptr, nullptr, true))
+        {
+            std::printf("  ERROR: stop %d: loading not feasible (checkFeasibility)\n", s);
+            binStop.checkFeasibility(&rotaStop, true, true, nullptr, nullptr, true); // why
+            ok = false;
+        }
+    }
+
+    input.modelType = modelTypeSave;
+    binStop.reset();
+
+    res.movedItems = (int)std::count(isMoved.begin(), isMoved.end(), true);
+    if(std::abs(objective - res.objective) > 0.5)
+    {
+        std::printf("  ERROR: objective %.1f, recomputed %ld\n", res.objective, objective);
+        ok = false;
+    }
+
+    res.checkOk = ok;
+    return res;
+}
+} // namespace
+
 void TesteOroloc3D_NS::testeOroloc3D_2()
 {
     // setClassical3DPackingProblem();
@@ -446,8 +567,8 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
 
     for(int veic = 0; veic < sol.vetBin.size(); ++veic)
     {
-        //if(veic != 4)
-        //   continue;
+        if(input.truck >= 0 && veic != input.truck)
+            continue;
 
         Bin &bin = sol.vetBin[veic];
         Bin &binCp = solCp.vetBin[veic];
@@ -502,7 +623,8 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
         vetPackinErros.setAll(0);
         vetDeadEndItem.setAll(0);
         vetFinalCheckFail.setAll(0);
-        bool   resultRandKey = ga(bin2, solCp.vetRota[veic], &vetItems, numItems);
+        // GA disabled (CSV: NO_RUN)
+        bool   resultRandKey = false; // ga(bin2, solCp.vetRota[veic], &vetItems, numItems);
         //                        kRandomKeys(bin2, solCp.vetRota[veic], &vetItems, numItems);
 
         if constexpr(!RunIrace && PrintBrkgaStat)
@@ -687,6 +809,7 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
         inputParam.ContainerLoading.LoadingProblem.Variant =
             LoadingProblemParams::VariantType::AllConstraints;
         inputParam.SetLoadingFlags();
+        inputParam.ContainerLoading.CPSolver.Threads = 4;   // CP models (modelType 0, 1, 2)
 
         LoadingChecker loadingChecker(inputParam.ContainerLoading);
         Container      container((int)instanciaG.vetDimVeiculo[0],
@@ -717,11 +840,25 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
                     input.axleWights = false;
 
                 std::vector<Array<int, 4>> vetArray;
-                // std::printf("INI CP\n");
-                auto status = LoadingStatus::Infeasible;
-                    //loadingChecker.ConstraintProgrammingSolver(
-                    //type, container, stopIds, vetCuboids, input.cpSatTime, vetArray,
-                    //int_fk, int_fFA, int_fRA, int_fTA, vetSumAreasLeft);
+                // input.modelType: 0 / 1 -> ContainerLoadingCP (one loading, checked at the
+                // beginning / at every stop); 2 -> ContainerLoadingCP_MultDrop (feasible at every
+                // stop, items can move between stops, minimize the movement)
+                LoadingStatus  status;
+                MultDropResult multDrop;
+                if(input.modelType == 2)
+                {
+                    multDrop = solveMultDrop(inputParam.ContainerLoading.CPSolver, container,
+                                             vetCuboids, vetItems, numItems, rota, binCp,
+                                             input.cpSatTime);
+                    status = multDrop.status;
+                    vetArray = multDrop.vetPos0;
+                }
+                else
+                {
+                    status = loadingChecker.ConstraintProgrammingSolver(
+                        type, container, stopIds, vetCuboids, input.cpSatTime, vetArray,
+                        int_fk, int_fFA, int_fRA, int_fTA, vetSumAreasLeft);
+                }
 
                 // std::printf("END CP\n");
 
@@ -835,7 +972,11 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
                     // binCp.numItens = numItems;
                     // std::printf("CP:\n");
 
-                    if(binCp.checkFeasibility(&rota, false, true, &vetSumAreasLeft2))
+                    // Model 2: every stop was checked in solveMultDrop (binCp = loading at stop 0)
+                    const bool cpFeasible =
+                        input.modelType == 2 ? multDrop.checkOk
+                                             : binCp.checkFeasibility(&rota, false, true, &vetSumAreasLeft2);
+                    if(cpFeasible)
                     {
                         if(useValuesFromHeuristic)
                             std::cout << vetSumAreasLeft << "\n" << vetSumAreasLeft2 << "\n\n";
@@ -895,6 +1036,19 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
                 }
 
                 output += std::format("{:.4f}; ", tempoCpu);
+                // ModelObjective, ModelLB, ModelUB: movement of the items between stops (model 2
+                // only). UB = best solution found (= objective), LB = CP-SAT bound (also without a
+                // solution, at the time limit); "-" when not available.
+                if(input.modelType == 2 && status == LoadingStatus::FeasOpt)
+                    output += std::format("{:.0f}; {:.0f}; {:.0f}; ", multDrop.objective,
+                                          multDrop.bound, multDrop.objective);
+                else if(input.modelType == 2 && status == LoadingStatus::Unknown)
+                    output += std::format("-; {:.0f}; -; ", multDrop.bound);
+                else
+                    output += "-; -; -; ";
+                if(input.modelType == 2 && !RunIrace)
+                    std::printf("Model 2: objective %.0f, bound %.0f, moved items %d\n",
+                                multDrop.objective, multDrop.bound, multDrop.movedItems);
 
                 // EXIT_PRINT();
 
@@ -933,7 +1087,9 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
         else
             output += std::format("TIME_LIMIT; {:.4f}; ", timeConst);
 
-        if(resultRandKey)
+        if(true) // GA disabled
+            output += "NO_RUN; 0.0000 ";
+        else if(resultRandKey)
             output += std::format("FEASIBLE; {:.4f} ", timeGA);
         else
             output += std::format("TIME_LIMIT; {:.4f} ", timeGA);

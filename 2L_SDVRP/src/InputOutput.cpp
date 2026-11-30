@@ -88,6 +88,9 @@ void ParseInputNS::parseInput(int argc, const char *argv[])
                 "strOutputFolder",
                 "",
                 cxxopts::value<std::string>(input.strOutputFolder))(
+                "truck",
+                "oroloc3D_2: run only this truck (-1 = all)",
+                cxxopts::value<int>(input.truck))(
                 "compactness",
                 "",
                 cxxopts::value<double>(input.arrayPenaltyWeight[(int)Penalty::TypePenalty::Compactness]))					("axleWeights",
