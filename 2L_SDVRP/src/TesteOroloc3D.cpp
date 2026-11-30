@@ -809,7 +809,7 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
         inputParam.ContainerLoading.LoadingProblem.Variant =
             LoadingProblemParams::VariantType::AllConstraints;
         inputParam.SetLoadingFlags();
-        inputParam.ContainerLoading.CPSolver.Threads = 4;   // CP models (modelType 0, 1, 2)
+//        inputParam.ContainerLoading.CPSolver.Threads = 4;   // CP models (modelType 0, 1, 2)
 
         LoadingChecker loadingChecker(inputParam.ContainerLoading);
         Container      container((int)instanciaG.vetDimVeiculo[0],
