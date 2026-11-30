@@ -1259,8 +1259,13 @@ void ContainerLoadingCP::CreateBalancedLoading()
 
             auto resLeft = mModelCP.NewIntVar({-ub, ub});
 
+            // CP-SAT needs affine division arguments (a * x + b): newer or-tools versions reject
+            // m * (tempLeftf0 - tempLeftf1) with MODEL_INVALID "expression must be affine".
+            // tempLeftf0 >= tempLeftf1, so leftDiff is in [0, 100 * w].
+            auto leftDiff = mModelCP.NewIntVar({0, 100 * w});
+            mModelCP.AddEquality(leftDiff, tempLeftf0 - tempLeftf1);
             mModelCP.AddDivisionEquality(
-                resLeft, m * (tempLeftf0 - tempLeftf1), mWidths[i] * scaleBalancedLoading);
+                resLeft, m * leftDiff, mWidths[i] * scaleBalancedLoading);
             exp0 += resLeft;
 
         }
