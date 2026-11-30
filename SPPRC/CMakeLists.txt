@@ -179,6 +179,18 @@ set(public_headers
     include/SrCut.h
 )
 
+# GoogleTest suite (tests/). Skipped when GTest is not installed (brew install googletest).
+option(SPPRC_BUILD_TESTS "Build the GoogleTest suite" ON)
+if(SPPRC_BUILD_TESTS)
+    find_package(GTest CONFIG)
+    if(GTest_FOUND)
+        enable_testing()
+        add_subdirectory(tests)
+    else()
+        message(STATUS "GTest not found: tests not built")
+    endif()
+endif()
+
 # where to find our CMake modules
 #set(CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 #message(STATUS "CMake module path: ${CMAKE_MODULE_PATH}")

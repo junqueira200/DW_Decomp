@@ -40,7 +40,7 @@ const R1CutMinAge       = 2      # CutCleanup: remove a rank-1 cut after this ma
 #  - time: the last exact pricing call took more than CutStopExactTime seconds (any node);
 #  - tailing off (root only): over the last CutTailRounds rounds the master LP value closed
 #    less than CutTailGap of the gap (PB - LP) each round on average (VRPSolver: 2%, 3).
-const CutStopExactTime = 5.0
+const CutStopExactTime = 3.0
 const CutTailRounds    = 3
 const CutTailGap       = 0.02
 # At most this many rank-1 cuts are active in the master: the C++ labeling keeps one bit

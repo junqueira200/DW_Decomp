@@ -12,8 +12,6 @@ include("/Users/igor/Documents/[08] Projetos/[16]_DW_Decomp/SPPRC/Coluna/model.j
 CVRPLIB.cache_loaded[] = true; CVRPLIB.instance_id_cache["E-n51-k5"] = 0   # offline: use cached .vrp
 global inst::CvrpData = createInstance("E-n51-k5") # E-n76-k7 E-n13-k4 E-n33-k4 
 
-#print("sumWeights: ", sumWeights, "\n\n")
-#exit(-1)
 
 global vetReducedCosts::Vector{Float64}       = zeros(inst.n*inst.n)
 global vetRoutesOutput::Vector{Cint}          = zeros(Cint, getSizeVetRoutesOutput())

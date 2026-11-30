@@ -63,7 +63,6 @@ function setDistance(inst::CvrpData)
         weight = tuple[2]
 
         if arc[1] != arc[2]
-            #println(arc, ": ", weight)
             ccall((:setDistance, LIB),
                     Cvoid,
                     (Cint, Cint, Cint,),
@@ -122,7 +121,6 @@ function createInstance(instanceStr::String)
 
 
     inst = CvrpData(n, arc_weights, arcs, dictDemand, 1:n-1, k, cvrp.capacity)
-    #println(cvrp)
 
     setInstance(n)
 

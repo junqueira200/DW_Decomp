@@ -13,7 +13,6 @@
 
 #include "InstanceVRPTW.h"
 #include "safe_vector.h"
-// #include <bits/stdc++.h>
 #include "LabelingConstants.h"
 #include <unordered_set>
 

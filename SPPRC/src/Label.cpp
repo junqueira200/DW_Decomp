@@ -1,5 +1,4 @@
 #include "Label.h"
-//#include "DW_Decomp.h"
 #include "LabelingAlgorithm.h"
 
 using namespace LabelingAlgorithmNS;
@@ -114,7 +113,7 @@ void LabelHeap::decreaseKey(int i, KEY_TYPE val)
 
     while(i != 0 &&
           labelCmp.isGreater(vet[iParent],
-                             vet[i])) // vet[iParent]->vetResources[0] > vet[i]->vetResources[0])
+                             vet[i]))
     {
         std::swap(vet[i], vet[iParent]);
         std::swap(vet[i]->posHeap, vet[iParent]->posHeap);
@@ -157,12 +156,11 @@ void LabelHeap::heapify(int i)
         smallert = i;
 
         if(l < heapSize &&
-           labelCmp(vet[l], vet[i])) // vet[l]->vetResources[0] < vet[i]->vetResources[i])
+           labelCmp(vet[l], vet[i]))
             smallert = l;
 
         if(r < heapSize && labelCmp(vet[r],
-                                    vet[smallert])) // vet[r]->vetResources[0] <
-                                                    // vet[smallert]->vetResources[0])
+                                    vet[smallert]))
             smallert = r;
 
         cond = (smallert != i);
@@ -190,7 +188,7 @@ void LabelHeap::insertKey(Label *label)
     vet[i] = label;
     label->posHeap = i;
 
-    while(i != 0 && labelCmp.isGreater(vet[iParent], vet[i])) //! labelCmp(vet[iParent], vet[i]))
+    while(i != 0 && labelCmp.isGreater(vet[iParent], vet[i]))
     {
         std::swap(vet[i], vet[iParent]);
         std::swap(vet[i]->posHeap, vet[iParent]->posHeap);
@@ -216,7 +214,6 @@ std::string LabelingAlgorithmNS::Bucket::print(int numResorces)
             for(int t = 0; t < numResorces; ++t)
                 str += std::format("{:.5f}", label->vetResources[t]) + ", ";
             str += "]; ";
-            //str += print(label) + " ";
             str += ");  ";
         }
     }
@@ -276,7 +273,6 @@ Index LabelingAlgorithmNS::LabelingData::getListOfIndexForMerge(const Label &lab
     for(int i = (vetNumSteps(0) - 1); i >= 0; --i)
     {
         double lb = vetMatBound[0](i, 0).lowerBound;
-        // std::printf("lb(%.2f), res(%.2f)\n", lb, label.vetResources[0]);
         if(lb == -std::numeric_limits<double>::infinity() ||
            (lb + label.vetResources[0]) < -TolObjSubProb)
         {
@@ -333,116 +329,7 @@ int LabelingAlgorithmNS::LabelingData::doMerge(Label                *label,
                                                const NgSet          &ngSet)
 {
 
-    // checkLabels();
     PRINT_THROW();
-    /*
-    Index     *index = nullptr;
-    MatBucket *matBucket = nullptr;
-
-    if(label->typeLabel == Forward)
-    {
-        index = &matForwardRange(label->i, label->j);
-        matBucket = &vetMatBucketBackward[label->cust];
-    }
-    else
-    {
-        index = &matBackwardRange(label->i, label->j);
-        matBucket = &vetMatBucketForward[label->cust];
-    }
-
-    // Go through the first index, aka reduced cost
-    // for(int i=index->start(0); i <= index->end(0); ++i)
-
-    int startI = 0;
-    int endI = vetNumSteps(0);
-
-    if(label->typeLabel == Forward && label->cust == getSecondDeposit())
-    {
-        startI = 0;
-        endI = 1;
-    }
-
-    for(int i = startI; i < endI; ++i)
-    {
-        // Go through the second index, aka demand
-
-        int startJ = 0;
-        int endJ = vetNumSteps(1);
-
-        if(label->typeLabel == Forward && label->cust == getSecondDeposit())
-            endJ = 0;
-
-        if(i == index->start(0))
-            startJ = index->start(1);
-
-        if(i == index->end(0))
-            endJ = index->end(1);
-
-        for(int j = startJ; j < endJ; ++j)
-        {
-            // std::cout<<i<<" "<<j<<"; cust: "<<label->cust<<"\n";
-            Bucket &bucket = matBucket->mat(i, j);
-
-            // Go through labels
-            for(int t = 0; t < bucket.sizeVetPtrLabel; ++t)
-            {
-                Label *labelAux = bucket.vetPtrLabel[t];
-
-                if(label->typeLabel == Forward)
-                {
-                    if(labelAux->typeLabel == Forward)
-                    {
-                        std::printf("Error!, label have type equal to forward, and also "
-                                    "labelAux!\n");
-                        PRINT_EXIT();
-                    }
-                }
-                else // Backward
-                {
-                    if(labelAux->typeLabel == Backward)
-                    {
-                        std::printf("Error!, label have type equal to backward, and also "
-                                    "labelAux!\n");
-                        PRINT_EXIT();
-                    }
-                }
-
-                Label *result = mergeForwardAndBackward(
-                    label, labelAux, vetMaxResources, vetVetBound, numResorces, ngSet);
-
-                if(!result)
-                {
-                    continue;
-                }
-
-                int     correctPos = -1;
-                Bucket *bucket = dominanceIntraBucketSlow(
-                    result->cust, result, *this, nullptr, numResorces, result->cust, correctPos);
-
-                // TODO menory leek! :(
-                if(!bucket)
-                    continue;
-
-                if((bucket->sizeVetPtrLabel + 1) > bucket->vetPtrLabel.size())
-                    bucket->vetPtrLabel.conservativeResize(2 * bucket->sizeVetPtrLabel);
-
-                for(int p = bucket->sizeVetPtrLabel - 1; p >= correctPos; --p)
-                {
-                    int index = (p + 1);
-                    bucket->vetPtrLabel[index] = bucket->vetPtrLabel[p];
-                    bucket->vetPtrLabel[index]->posBucket = index;
-                }
-
-                bucket->vetPtrLabel[correctPos] = result;
-                result->posBucket = correctPos;
-                bucket->sizeVetPtrLabel += 1;
-
-                // std::cout<<"MERGE:\n"<<*label<<"\n"<<*labelAux<<"\n"<<*result<<"\n\n";
-                // PRINT_EXIT();
-            }
-        }
-    }
-    */
 
     return getNumberOfSolutions();
 }

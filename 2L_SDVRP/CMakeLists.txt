@@ -86,6 +86,7 @@ target_sources(${PROJECT_NAME}
         src/RandomKey.cpp
         src/GA.cpp
         src/StopData.cpp
+        src/OPP_CP_3D2.cpp
 )
 
 
@@ -168,6 +169,7 @@ set(public_headers
     include/RandomKey.h
     include/GA.h
     include/StopData.h
+    include/OPP_CP_3D.h
 )
 
 # where to find our CMake modules

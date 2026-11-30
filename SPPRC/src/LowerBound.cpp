@@ -89,7 +89,6 @@ bool LowerBoundNS::getDistLowerBound(const LabelingAlgorithmNS::Vet3D_ResCost &v
 
     // Only the first capacity_Q + 1 columns are used.
     matDp.leftCols(capacity_Q + 1).setConstant(InfDouble);
-    //vetDist.setConstant(-InfDouble);
 
     for(int i=0; i <= capacity_Q; ++i)
         matDp(dest, i) = 0.0;
@@ -159,11 +158,6 @@ void LowerBoundNS::copyDistMat(const LabelingAlgorithmNS::Vet3D_ResCost &vetMatR
         }
     }
 
-    // std::cout<<distMat<<"\n";
-
-    // if(arcMin >= 0.0)
-    //     return;
-
     arcMin = -arcMin;
 
     for(int j = 0; j < sizeDimJ; ++j)
@@ -176,6 +170,4 @@ void LowerBoundNS::copyDistMat(const LabelingAlgorithmNS::Vet3D_ResCost &vetMatR
             distMat(i, j) += arcMin;
         }
     }
-
-    // std::cout<<"\n\n"<<distMat<<"\n";
 }

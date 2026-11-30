@@ -25,17 +25,24 @@ inline bool      exactLabelingG = false;
 inline bool      PrintG = false;
 // Prints per-call information of the pricing (number of iterations, routes, ...)
 inline bool      PrintIterInfoG = false;
+// Rank-1 cuts: the NgHotCustomersG customers in S of the most loaded cuts go into every
+// ng-set, each replacing the farthest non-hot customer, so |N(i)| stays NgSetSize
+// (setRank1Cuts, before each pricing call). 0 = off. C API: setNgHotCustomers(k).
+inline int       NgHotCustomersG = 4;
+inline bool      PrintNgHotG     = true;   // prints the customers when they change
+// The hot customers change at most once every NgHotMinItersG pricing calls (CG iterations).
+inline int       NgHotMinItersG  = 10;
 
 constexpr int       NumMaxResources 	= 2;
 constexpr int       NumMaxRoute 		= 100;
 constexpr int       NumMaxCust 			= 128; // 100; 128 uses the same 2 words of bitset<>
 constexpr int       MaxActiveCuts 		= 256;
-constexpr int       NgSetSize 			= 8;    // 8
+constexpr int       NgSetSize 			= 8;
 constexpr int       NumBuckets 			= 10;
 constexpr int       vetPtrLabelSize 	= 10;
 constexpr bool      NullFlush 			= false;
 constexpr bool      Print 				= false;
-constexpr int       numMaxLabelG 		= 40; // 2000
+constexpr int       numMaxLabelG 		= 40;
 constexpr bool      DominaIterBuckets 	= false;
 constexpr FloatType FloatEp 			= 1E-6;
 constexpr bool      TrackingRoutes 		= false;

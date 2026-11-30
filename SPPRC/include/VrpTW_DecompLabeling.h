@@ -11,17 +11,12 @@
 #ifndef DW_VRPTW_DECOMPLABELING_H
 #define DW_VRPTW_DECOMPLABELING_H
 
-//#include "BranchAndPrice.h"
-//#include "DW_Decomp.h"
 #include "InstanceVRPTW.h"
 #include "LabelingAlgorithm.h"
 #include "Test.h"
 
 extern "C"
 {
-//#include "basegrph.h"
-//#include "capsep.h"
-//#include "cnstrmgr.h"
 #include <stdio.h>
 }
 
@@ -75,18 +70,14 @@ class VrpLabelingSubProb// : public DW_DecompNS::SubProb
     void setTypeLabelToBackward();
     void setTypeLabelToBidirectional();
 
-    //int getNumConvConstr() override { return 1; }
     VrpLabelingSubProb();
     explicit VrpLabelingSubProb(InstanceVRPTW_NS::InstanceVRPTW     &instVrpTw,
                                 double                               startDis,
                                 LabelingAlgorithmNS::ArrayResources &vetMaxResouces);
-    // int64_t getNumberOfConvConstr() override{return 0;};// {return numSubProb;}
     ~VrpLabelingSubProb() = default;
-    //void iniConvConstr(GRBModel &rmlp, void *data, const double custoVarA) override;
 
     int resolveSubProb(const Eigen::VectorXd	&vetC,
                        Eigen::RowVectorXd      	&vetRowPi,
-                       //GRBModel                                               &mestre,
                        int                       itCG,
                        bool                     &custoRedNeg,
                        void                     *data,
@@ -100,7 +91,6 @@ class VrpLabelingSubProb// : public DW_DecompNS::SubProb
                        double                     constPiValue,
                        const VectorI             &vetVar0,
                        const VectorI             &vetVar1,
-                       //DW_DecompNS::PhaseStatus                                phaseStatus,
                        bool                       exact);
 
     int resolveSubProbColuna(double* 			vetReducedCostInput,
@@ -139,8 +129,6 @@ class VrpLabelingSubProb// : public DW_DecompNS::SubProb
     double fixArcsColuna(const double *vetReducedCostInput, double gap, double *vetArcMinOut);
 
     bool checkEnumeratedRoutesFinal(Eigen::RowVectorXd &vetRowPi);
-    //bool checkEnumeratedRoutesMid(Eigen::RowVectorXd &vetRowPi, Eigen::MatrixXd &matColX, int &numSol);
-    //void convertRouteIntoLabel(const TestNS::Route &route, LabelingAlgorithmNS::Label *label);
 
     void updateVetMatResCostBackward();
 
@@ -155,35 +143,6 @@ class VrpLabelingSubProb// : public DW_DecompNS::SubProb
                            ArrayReducedCost                       &vetRedCost);
 
 }; // END MySubProb
-
-/*
-class CapacityCut : public BranchAndPriceNS::RobustCutGenerator
-{
-
-  public:
-    int    *edgeTail, *edgeHead, *demand;
-    int     capacity, edgeSize, numCust;
-    double *edgeX;
-    int     dim, maxNoOfCuts;
-
-    CnstrMgrPointer cutsCMP;
-    CnstrMgrPointer oldCutsCMP;
-
-    char                                integerAndFeasible;
-    double                              maxViolation;
-    double                              epsForIntegrality;
-    std::map<std::pair<int, int>, int> *mapArcToIndex;
-    Eigen::VectorXi                     list;
-
-    CapacityCut(InstanceVRPTW_NS::InstanceVRPTW &instVrpTw, int dim_, int maxNoOfCuts_, double eps);
-    ~CapacityCut();
-    int                 operator()(DW_DecompNS::DW_DecompNode &decompNode) override;
-    void                convertArcSolution(const Eigen::VectorXd &vetX);
-    std::pair<int, int> getEdge(int i, int j);
-    void                createInducedSubGraphArcs(int listSize, BranchAndPriceNS::RobustCut &cut);
-};
-
-*/
 
 bool exactPricing(const LabelingAlgorithmNS::Vet3D_ResCost      &vetMatResCost,
                   const FloatType                                startVal,

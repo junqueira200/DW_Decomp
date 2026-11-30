@@ -15,9 +15,7 @@
 
 namespace RandNs
 {
-// std::ranlux48 ranlux48_;
 inline std::mt19937_64 engine_;
-// inline std::ranlux24 engine_;
 inline bool         start_ = false;
 inline unsigned int estado_ = 0;
 

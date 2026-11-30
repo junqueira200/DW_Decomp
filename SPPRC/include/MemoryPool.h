@@ -87,16 +87,13 @@ template <typename T> class Pool
         assertm(posix_memalign((void **)&p_tDelT, pageSize, vetDelSizePage * bucketSize),
                 "posix_memalign");
 
-        // #if VAR_POOL_SET_MEM_PAGES == 1
         std::cout << "memset pages!\n";
         memset(p_t, 0, bucketSize);
         memset(p_tDelT, 0, vetDelSizePage * bucketSize);
-        // #endif
 
         listT.push_back(p_t);
 
         std::printf("p_t: %p\n", p_t);
-        // std::printf("p_tLast: %p\n", p_tLast);
 
         numElemBucket = bucketSize / sizeof(T);
         numVetSolDel = (vetDelSizePage * bucketSize) / sizeof(T *);
@@ -119,26 +116,20 @@ template <typename T> class Pool
         const long lastPosDel = nextPosVetSolDel - 1;
         if(lastPosDel >= 0)
         {
-            // std::cout<<"From p_tDelT\n";
             p_tTemp = p_tDelT[lastPosDel];
             p_tDelT[lastPosDel] = nullptr;
             nextPosVetSolDel = lastPosDel;
 
-            // memset(p_tTemp, 0, sizeof(T));
             return p_tTemp;
-            // return p_tTemp;
         }
 
         if(proxT.iterator == listT.end())
         {
 
-            // std::cout<<"Net bucket\n";
             T *p_tNew = nullptr;
             assertm(posix_memalign((void **)&p_tNew, pageSize, bucketSize), "Bay more memory!");
 
-            // #ifdef POOL_SET_MEM_PAGES
             memset(p_tNew, 0, bucketSize);
-            // #endif
 
             listT.push_back(p_tNew);
             proxT.iterator = (--listT.end());
@@ -156,7 +147,6 @@ template <typename T> class Pool
                 ++proxT.iterator;
             }
 
-            // memset(p_tTemp, 0, sizeof(T));
             return p_tTemp;
         }
 
@@ -182,15 +172,11 @@ template <typename T> class Pool
     {
         assertm(!poolStart, "Pool didn't start!");
 
-        // std::cout<<"Del: "<<*p_t<<"\n";
         if(nextPosVetSolDel < numVetSolDel)
         {
             p_tDelT[nextPosVetSolDel] = p_t;
             nextPosVetSolDel += 1;
         }
-
-        // p_tDelT[nextPosVetSolDel] = p_t;
-        // nextPosVetSolDel += (nextPosVetSolDel < numVetSolDel);
     }
 };
 

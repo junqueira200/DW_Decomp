@@ -13,7 +13,6 @@
 #include "MemoryPool.h"
 #include <algorithm>
 #include <list>
-// #include "NgSet.h"
 #include "Aux.h"
 #include "LabelingUtils.h"
 
@@ -54,7 +53,6 @@ void LabelingAlgorithmNS::cleanVetRouteG() { vetRoutesG = Vector<VectorI>(); }
 
 LabelingAlgorithmNS::NgSet::NgSet()
 {
-    // vetNgSet  = Eigen::VectorX<std::bitset<NumMaxCust>>(NumMaxCust);
     vetNgSet = VetBitSet(NumMaxCust);
 }
 
@@ -162,19 +160,14 @@ void LabelingAlgorithmNS::selectXArcs(const Vet3D_ResCost &vetMatResCostForwardC
 
     std::sort(vet.begin(), vet.begin() + next);
     int numArcs = std::round(percentage * (numCust * (numCust - 1)));
-    // std::cout<<"Total: "<<numCust*(numCust-1)<<"; Considerado: "<<numArcs<<"\n\n";
 
     for(int i = 0; i < numArcs; ++i)
     {
         Arc &arc = vet[i];
         vetMatResCostForward.get(arc.i, arc.j, 0) = arc.redCost;
-        // vetMatResCostForward.get(arc.j, arc.i, 0) = arc.redCost;
 
-        // if(i < 10)
-        //     std::cout<<vetMatResCostForward(arc.i, arc.j, 0)<<"\n";
     }
 
-    // PRINT_EXIT();
 }
 
 /** ***************************************************************************************************
@@ -222,9 +215,7 @@ bool LabelingAlgorithmNS::
                             const int            		dest,
                             const NgSet         		&ngSet,
                             LabelingData        		&lData,
-                            //Eigen::MatrixXd     &matColX,
                             int                 		&numSol,
-                            //const FloatType      labelStart,
                             int                  		NumMaxLabePerBucket,
                             bool                 		dominaceCheck,
                             FloatType           		&maxDist,
@@ -232,7 +223,6 @@ bool LabelingAlgorithmNS::
                             bool                       	exact,
                             LabelingTypeAlg            	labelingTypeAlg,
                             bool                       	arc,
-                            //Eigen::VectorXd           *vetLowerBoundRedCost,
                             EigenMatrixRowD       		*ptrMatDp,
                             double                     	percentage,
                             int*					   	vetSol,
@@ -247,39 +237,18 @@ bool LabelingAlgorithmNS::
 {
     static Vet3D_ResCost vetMatResCostForward(vetMatResCostForwardConst);
 
-    /*
-    if(percentage <= .99)
-    {
-        std::printf("selectXArcs\n");
-        vetMatResCostForward.setVal(InfFloatType);
-        selectXArcs(vetMatResCostForwardConst, vetMatResCostForward, percentage, numCust);
-    }
-    else
-    */
     vetMatResCostForward.copy(vetMatResCostForwardConst);
 
-    // vetRoteG = {19, 18, 5, 10, 1, 12, 9, 17, 9, 17, 9, 17};
-
-    // static Eigen::VectorX<FloatType> vetLowerBoundDist(numCust);
-    // const bool vetLowerBoundDistValid =  getDistLowerBound(vetMatResCost,
-    // vetLowerBoundDist);
     VetBackwardMask vetBackwardMask;
-    // matColX.setZero();
-    // checkDistance(vetMatResCost[0]);
-
-    // dominaceCheck = false;
 
     if(NumMaxLabePerBucket == -1)
         NumMaxLabePerBucket = std::numeric_limits<int>::max();
-
-    // std::cout<<"NumMaxLabePerBucket: "<<NumMaxLabePerBucket<<"\n\n";
 
     numSol = 0;
     static Eigen::Array<Label *, 1, NumMaxSolSubProb> vetLabel;
     vetLabel.setZero();
 
     maxDist = -std::numeric_limits<FloatType>::max();
-    // redCost = std::numeric_limits<FloatType>::max();
 
     if(Print && PrintG)
     {
@@ -303,15 +272,8 @@ bool LabelingAlgorithmNS::
 
     lData.flushLabel();
 
-    //static LabelHeap labelHeap(100000);
-    // labelHeap.vet.setAll(nullptr);
-    //labelHeap.heapSize = 0;
-
-    Label *labelPtr = nullptr;//vetLabelPoolG[0].getT();
-    Label *labelBackwardPtr = nullptr;//vetLabelPoolG[dest].getT();
-
-    // labelPtr->vetResources.setZero();
-    // labelBackwardPtr->vetResources.setZero();
+    Label *labelPtr = nullptr;
+    Label *labelBackwardPtr = nullptr;
 
     int i = lData.getIndex(0, 0.0);
     int j = lData.getIndex(1, 0.0);
@@ -343,7 +305,6 @@ bool LabelingAlgorithmNS::
         lData.vetMatBucketForward[0].mat(i, j).vetPtrLabel[0] = labelPtr;
         lData.vetMatBucketForward[0].mat(i, j).sizeVetPtrLabel = 1;
 
-        //labelHeap.insertKey(labelPtr);
     }
 
     if(labelingTypeAlg == AlgBackward || labelingTypeAlg == AlgBidirectional)
@@ -352,7 +313,6 @@ bool LabelingAlgorithmNS::
 
         startBackwardLabel(
             labelBackwardPtr, vetBackwardMask, matBoundRes, numRes, dest, 0.0, i, lData);
-        //labelHeap.insertKey(labelBackwardPtr);
         invertRoutes(vetRoutesG);
         labelBackwardPtr->index = nextIndex;
         nextIndex += 1;
@@ -367,7 +327,6 @@ bool LabelingAlgorithmNS::
         lData.vetMatBucketBackward[dest].mat(i, j).sizeVetPtrLabel = 1;
     }
 
-    // labelHeap.insertKey(labelForwardPtr);
     labelPtr = nullptr;
     labelBackwardPtr = nullptr;
     // TEST (ExactDestKeepAll): no dominance among complete routes in exact calls.
@@ -402,8 +361,6 @@ bool LabelingAlgorithmNS::
 
     const bool      extentToHalfCapacity = (labelingTypeAlg == AlgBidirectional);
     const FloatType halfCapacity = vetMaxResources[1] / 2.0;
-
-    // std::cout<<"Max Resources: "<<vetMaxResources<<"\n";
 
     int& sizeMatForwardDest = lData.vetMatBucketForward[dest].mat(0, 0).sizeVetPtrLabel;
     bool doPrint = true;
@@ -527,13 +484,9 @@ bool LabelingAlgorithmNS::
 
                         if(!labelPtr->active)
                         {
-                            // Remove labelPtr from vetMatBucket
-                            //lData.removeLabel(labelPtr);
 
                             vetLabelPoolG[cust].delT(labelPtr);
                             continue;
-                            //std::cout << "All labels shuld be active!\n";
-                            //PRINT_EXIT();
                         }
 
                         // Above the stop load (bidirectional labeling): keep the
@@ -545,28 +498,13 @@ bool LabelingAlgorithmNS::
                             continue;
                         }
 
-                               // bool haveRoute = labelHaveRoute(vetRoutesG, labelPtr);
-
                         if((PrintG && Print) || exactLabelingG)
                         {
                             std::cout << "labelPtr: " << labelPtr << "\n";
                             std::cout << *labelPtr << "\n\n";
                         }
 
-                               // std::cout<<"Extract label("<<labelPtr->vetRoute<<")\n";
                         int lastCust = labelPtr->cust;
-
-                        /*
-                        if(!labelPtr->active)
-                        {
-                            std::cout<<"labelPtr is not active!\n"<<*labelPtr<<"\n";
-                            PRINT_DEBUG("", "");
-                            throw "ERROR";
-
-                             labelPoolG.delT(labelPtr);
-                             continue;
-                         }
-                         */
 
                         if(lastCust == dest && labelPtr->typeLabel == Forward)
                         {
@@ -578,24 +516,12 @@ bool LabelingAlgorithmNS::
                         if(lastCust == 0 && labelPtr->typeLabel == Backward)
                             continue;
 
-                               // Remove labelPtr from vetMatBucket
-                        //lData.removeLabel(labelPtr);
-
-                        /*
-                        if(labelPtr->tamRoute >= numCust + 1)
-                        {
-                            labelPoolG.delT(labelPtr);
-                            continue;
-                        }
-                        */
-
                                // Extend label
                         bool rmLabel = true;
 
                         for(int newCust = 1; newCust < numCust; ++newCust)
                         {
                             int tAux = newCust;
-                            // std::cout<<"t: "<<t<<"\n";
                             if(labelPtr->typeLabel == Forward &&
                                vetMatResCostForward(labelPtr->cust, newCust, 0) == InfFloatType)
                                 continue;
@@ -620,14 +546,6 @@ bool LabelingAlgorithmNS::
                                 PRINT_DEBUG("", "");
                                 throw "ERRO";
                             }
-
-                            /*
-                            if(labelPtrAux->it == nullptr)
-                            {
-                                LabelSetIt* labelSetIt = new LabelSetIt;
-                                labelPtrAux->it = (void*)labelSetIt;
-                            }
-                            */
 
                             if(extendLabelForward(labelPtr,
                                                   labelPtrAux,
@@ -689,17 +607,6 @@ bool LabelingAlgorithmNS::
 
                                 labelPtrAux->index = nextIndex++;
 
-                                /*
-                                bool haveRoute = false;
-                                if(TrackingRoutes)
-                                {
-                                    haveRoute = labelHaveRoute(vetRoutesG, labelPtrAux);
-                                    if(haveRoute)
-                                        std::cout << "\tFind route(" << printRoute(labelPtrAux)
-                                                  << ") in vector of routes; Parcial route created!\n";
-                                }
-                                */
-
                                 if(Print && PrintG)
                                     std::cout << "\t" << *labelPtrAux << "\n";
 
@@ -724,24 +631,11 @@ bool LabelingAlgorithmNS::
                                         continue;
                                     }
 
-                                    /*
-                                    removeCycles2(*labelPtrAux, numCust);
-                                    updateLabelCost(*labelPtrAux, vetMatResCostForward, labelStart);
-
-
-                                     if(labelPtrAux->vetResources[0] >= -DW_DecompNS::TolObjSubProb)
-                                     {
-
-                                         labelPoolG.delT(labelPtrAux);
-                                         continue;
-                                     }
-                                     */
                                 }
 
                                 if(newCust == 0 && labelPtrAux->typeLabel == Backward)
                                 {
 
-                                    // applyLabelMask(labelPtrAux, numRes, vetBackwardMask);
                                     if(labelPtrAux->vetResources[0] >= -TolObjSubProb)
                                     {
                                         vetLabelPoolG[newCust].delT(labelPtrAux);
@@ -762,27 +656,7 @@ bool LabelingAlgorithmNS::
                                     labelPtrAux->j = 0;
                                     tAux = dest;
 
-                                    /*
-                                    static int numP = 0;
-                                    std::cout<<*labelPtrAux<<"\n\n";
-                                    if(numP == 5)
-                                        exit(-1);
-
-                                     numP += 1;
-                                     */
                                 }
-
-                                /*
-                                if(tAux == dest)
-                                {
-                                    if(checkIfRouteIsInSet(labelPtrAux, vetSortRoute, multsetSourRoute,
-                                lData.matDist))
-                                    {
-                                        labelPoolG.delT(labelPtrAux);
-                                        continue;
-                                    }
-                                }
-                                */
 
                                 Bucket *bucket  = dominanceIntraBucketSlow(tAux, labelPtrAux, lData,
                                                    nullptr, numRes, dest, correctPos,
@@ -790,7 +664,6 @@ bool LabelingAlgorithmNS::
 
                                 if(!bucket)
                                 {
-                                    // std::cout<<"bucket is null\n";
                                     vetLabelPoolG[labelPtrAux->cust].delT(labelPtrAux);
                                     continue;
                                 }
@@ -815,13 +688,10 @@ bool LabelingAlgorithmNS::
 
                                         Label *del = bucket->vetPtrLabel[bucket->sizeVetPtrLabel - 1];
                                         bucket->removeElement(bucket->sizeVetPtrLabel - 1);
-                                        //labelHeap.deleteKey(del->posHeap);
                                         vetLabelPoolG[bucket->sizeVetPtrLabel - 1].delT(del);
                                     }
                                     else
                                     {
-                                        // labelPoolG.delT(labelPtrAux);
-                                        // continue;
 
                                         int       indexGreater = 0;
                                         FloatType val = bucket->vetPtrLabel[0]->vetResources[0];
@@ -849,18 +719,7 @@ bool LabelingAlgorithmNS::
                                             if(correctPos > indexGreater)
                                                 correctPos -= 1;
 
-                                            /*
-                                            if(del != labelHeap.vet[del->posHeap])
-                                            {
-                                                std::cout << "ERROR. labelHeap is Wrong";
-                                                PRINT_EXIT();
-                                            }
-                                            */
-
-                                            //labelHeap.deleteKey(del->posHeap);
-                                            //memset((void *)del, 0, sizeof(Label));
                                             vetLabelPoolG[cust].delT(del);
-                                            // std::cout<<"Delete label greater the labelAuxPtr\n";
                                         }
 
                                         if(correctPos > bucket->sizeVetPtrLabel)
@@ -870,39 +729,6 @@ bool LabelingAlgorithmNS::
 
                                 bucket->addElement(correctPos, labelPtrAux);
 
-                                       // std::cout<<"Insert in position: "<<correctPos<<"\n";
-
-                                       // std::cout<<"\tInsert in bucket\n";
-
-                                /*
-                                if(tAux != dest && labelPtrAux->typeLabel == Forward)
-                                {
-                                    labelHeap.insertKey(labelPtrAux);
-                                    // std::cout<<"Insert\n";
-                                }
-                                else if(labelPtrAux->typeLabel == Backward)
-                                    labelHeap.insertKey(labelPtrAux);
-                                */
-
-                                /*
-                                if((labelPtrAux->cust != 0 || labelPtrAux->cust != dest) &&
-                                labelingTypeAlg == AlgBidirectional)
-                                {
-                                    int numLabels = lData.doMerge(labelPtrAux, vetMaxResources,
-                                matBoundRes, numRes); if(numLabels >= DW_DecompNS::NumMaxSolSubProb &&
-                                !exact) break;
-                                }
-                                */
-
-                                /*
-                                if(!checkIfAllLabelsInHeapHaveA_Bucket(labelHeap, lData))
-                                {
-                                    std::cout<<"ERROR in processing label: \n"<<*labelPtrAux<<"\n";
-                                    PRINT_EXIT();
-                                }
-                                */
-
-                                       // checkHeap(labelHeap, lData);
                             }
                             else
                             {
@@ -911,8 +737,6 @@ bool LabelingAlgorithmNS::
                                     std::printf("\tFailed\n");
                             }
                         }
-
-                               // std::cout<<"END Extend label\n";
 
                         if(Print && PrintG)
                             std::cout << "\n###################################################################"
@@ -934,16 +758,6 @@ bool LabelingAlgorithmNS::
 
                         numIt += 1;
 
-                        /*
-                        if(numIt == 5)
-                        {
-                            std::cout<<"Error!\n";
-                            PRINT_DEBUG("", "");
-                            exit(-1);
-                        }
-                        */
-
-                               // std::cout<<"Is heap empty: "<<labelHeap.empty()<<"\n";
                     }
                 }
             }
@@ -962,10 +776,6 @@ bool LabelingAlgorithmNS::
 
         std::cout << "numIt: " << numIt << "\n";
     }
-
-    // std::cout<<"End while\n";
-
-    // std::cout<<"Solucoes: \n";
 
     if(extentToHalfCapacity)
     {
@@ -1073,15 +883,12 @@ bool LabelingAlgorithmNS::
 
         }
 
-        //std::cout << "numSol: " <<numSol << "; localNumMaxLabel: " << localNumMaxLabel << "\n";
-
         sizeVetSol = next;
 
         return true;
     }
     else
     {
-        //std::cout << "numSol: " <<0 << "; localNumMaxLabel: " << localNumMaxLabel << "\n";
         return false;
     }
 }
@@ -1150,24 +957,17 @@ bool LabelingAlgorithmNS::extendLabelForward(Label*				  label,
     // Goes through resources
     bool boundOk = true;
 
-    // newLabel.typeLabel = label.typeLabel;
-
     newLabel->vetResources[0] = label->vetResources[0] + vetMatResCost(custI, t, 0);
     boundOk = boundOk && (newLabel->vetResources[0] <= vetVetBound(t, 0).upperBound);
     newLabel->vetResources[1] = label->vetResources[1] + vetMatResCost(custI, t, 1);
     boundOk = boundOk && (newLabel->vetResources[1] <= vetVetBound(t, 1).upperBound);
 
-    for(int i = 2; i < numResources; ++i) // NumMaxResources; ++i)
+    for(int i = 2; i < numResources; ++i)
     {
         // Extend the iº resource
         newLabel->vetResources[i] = label->vetResources[i] + vetMatResCost(custI, t, i);
         boundOk = boundOk && (newLabel->vetResources[i] <= vetVetBound(t, i).upperBound);
     }
-
-    //if(numResources == 1)
-    //    newLabel->vetResources[1] = 0.0;
-
-    // std::cout<<"\n";
 
     if(!boundOk)
     {
@@ -1177,13 +977,7 @@ bool LabelingAlgorithmNS::extendLabelForward(Label*				  label,
     newLabel->bitSetNg = (label->bitSetNg & ngSet.vetNgSet[t]);
     newLabel->bitSetNg.set(t);
 
-    //newLabel->bitSetNg = label->bitSetNg;
-
-    // Checks if custJ(t) its in custI ngSet
-    //newLabel->bitSetNg[t] = ngSet.contain(t, custI);
-
     newLabel->ptrLabel = label;
-    //newLabel.tamRoute = label.tamRoute + 1;
     newLabel->active = true;
     newLabel->typeLabel = Forward;
     // Limited memory: forget the counters of the cuts whose memory does not contain t.
@@ -1231,14 +1025,13 @@ bool LabelingAlgorithmNS::extendLabelBackward(
 
     // Goes through resources
     bool boundOk = true;
-    // newLabel.typeLabel = label.typeLabel;
     newLabel->vetResources[0] = label->vetResources[0] + vetMatResCostBackward(t, custI, 0);
 
     if(Print && PrintG)
         std::cout << "\t\t(" << t << "," << custI << "): " << vetMatResCostBackward(t, custI, 0)
                   << "\n";
 
-    for(int i = 1; i < numResources; ++i) // NumMaxResources; ++i)
+    for(int i = 1; i < numResources; ++i)
     {
         if(Print && PrintG)
             std::printf("\t\tcost: %.1f\n\t\tUP: %.1f\n\t\tLB: %.1f\n\n",
@@ -1275,10 +1068,7 @@ void LabelingAlgorithmNS::startBackwardLabel(Label             *labelPtr,
                                              int                i,
                                              LabelingData      &lData)
 {
-    //labelPtr->tamRoute = 1;
-    //labelPtr->vetRoute[0] = dest;
     labelPtr->typeLabel = Backward;
-    // labelPtr->vetResources.setZero();
     setVetResources0(*labelPtr);
     labelPtr->vetResources[0] = labelStart;
     labelPtr->bitSetNg = 0;
@@ -1360,12 +1150,11 @@ LabelingAlgorithmNS::LabelingData::LabelingData(const Eigen::Vector<Step, 2> &ve
 
         vetNumSteps[r] = step;
 
-        // std::cout<<"Resource("<<r<<") have ("<<step<<") steps\n";
     }
 
     numMaxSteps = std::max(vetNumSteps[0], vetNumSteps[1]);
 
-    vetMatBucketForward = Eigen::VectorX<MatBucket>(numCust); //(numMaxSteps, numMaxSteps);
+    vetMatBucketForward = Eigen::VectorX<MatBucket>(numCust);
     vetMatBucketBackward = Eigen::VectorX<MatBucket>(numCust);
     vetMatBucketForwardClosed = Eigen::VectorX<MatBucket>(numCust);
     for(int i = 0; i < numCust; ++i)
@@ -1392,8 +1181,6 @@ LabelingAlgorithmNS::LabelingData::LabelingData(const Eigen::Vector<Step, 2> &ve
     vetMatBound = Vector<Matrix<Bound, false>>(2);
 
     // Generates matBound
-    // matBound = Eigen::Matrix<Eigen::Vector<Bound, 2>, -1, -1,
-    // Eigen::RowMajor>(vetNumSteps[0], vetNumSteps[1]);
     vetMatBound[0] = Matrix<Bound, false>(vetNumSteps[0], vetNumSteps[1]);
     vetMatBound[1] = Matrix<Bound, false>(vetNumSteps[0], vetNumSteps[1]);
 
@@ -1408,51 +1195,20 @@ LabelingAlgorithmNS::LabelingData::LabelingData(const Eigen::Vector<Step, 2> &ve
             FloatType r11 = r10 + vetStepSize[1].stepSize;
 
             if(i != 0)
-                // matBound(i, j)[0].lowerBound = r00;
                 vetMatBound[0].get(i, j).lowerBound = r00;
             else
-                // matBound(i, j)[0].lowerBound =
-                // -std::numeric_limits<FloatType>::infinity();
                 vetMatBound[0].get(i, j).lowerBound = -std::numeric_limits<FloatType>::infinity();
 
             if(i != (vetNumSteps[0] - 1))
-                // matBound(i, j)[0].upperBound = r01;
                 vetMatBound[0].get(i, j).upperBound = r01;
             else
-                // matBound(i, j)[0].upperBound =
-                // std::numeric_limits<FloatType>::infinity();
                 vetMatBound[0].get(i, j).upperBound = std::numeric_limits<FloatType>::infinity();
 
-            // matBound(i, j)[1].lowerBound = r10;
             vetMatBound[1].get(i, j).lowerBound = r10;
 
-            // matBound(i, j)[1].upperBound = r11;
             vetMatBound[1].get(i, j).upperBound = r11;
         }
     }
-
-    // setupGraphBucket();
-
-    //    matBound(vetNumSteps[0]-1, 0)[0].upperBound =
-    //    std::numeric_limits<double>::infinity(); matBound(0, 0)[0].lowerBound =
-    //    -std::numeric_limits<double>::infinity();
-
-    // for(int r=0; r < 2; ++r)
-    /*    {
-            //std::cout<<"r("<<r<<"\n";
-
-            for(int i=0; i < vetNumSteps[0]; ++i)
-            {
-                double r00 = vetStepSize[0].start + i * vetStepSize[0].stepSize;
-                double r01 = r00 + vetStepSize[0].stepSize;
-                for(int j = 0; j < vetNumSteps[1]; ++j)
-                    std::cout<<"<"<<matBound(i, j)[0]<<" | "<<matBound(i, j)[1]<<"> ";
-
-                std::cout<<"\n";
-            }
-
-            std::cout<<"\n\n";
-        }*/
 
     vetMaxResources = vetMaxResources_;
 
@@ -1477,7 +1233,6 @@ LabelingAlgorithmNS::LabelingData::LabelingData(const Eigen::Vector<Step, 2> &ve
 
             label.typeLabel = Forward;
             matForwardRange(i, j) = getListOfIndexForMerge(label);
-            // std::cout<<printIndex(matForwardRange(i, j))<<"\n\n";
 
             label.typeLabel = Backward;
             matBackwardRange(i, j) = getListOfIndexForMerge(label);
@@ -1487,9 +1242,6 @@ LabelingAlgorithmNS::LabelingData::LabelingData(const Eigen::Vector<Step, 2> &ve
 
 int LabelingAlgorithmNS::LabelingData::getIndex(int resource, FloatType val)
 {
-
-    // if(numMainResources == 1 && resource == 1)
-    //     return 0;
 
     const FloatType start = vetStepSize[resource].start;
     const FloatType end = vetStepSize[resource].end;
@@ -1518,7 +1270,6 @@ void LabelingAlgorithmNS::LabelingData::flushLabel()
         {
             for(int j = 0; j < vetNumSteps[1]; ++j)
             {
-                //                mat.mat(i, j).vetPtrLabel.conservativeResize()
                 mat.mat(i, j).flush();
             }
         }
@@ -1531,7 +1282,6 @@ void LabelingAlgorithmNS::LabelingData::flushLabel()
         {
             for(int j = 0; j < vetNumSteps[1]; ++j)
             {
-                //                mat.mat(i, j).vetPtrLabel.conservativeResize()
                 mat.mat(i, j).flush();
             }
         }
@@ -1648,41 +1398,6 @@ std::ostream &LabelingAlgorithmNS::operator<<(std::ostream &out, Label &label)
     return out;
 }
 
-/*
-void LabelingAlgorithmNS::removeCycles(Label &label, const int numCust)
-{
-    static Eigen::VectorXi vetCust(numCust);
-    vetCust.setConstant(-1);
-
-    int i = 0;
-
-    if(Print && PrintG)
-        std::cout << "Label antes: " << label << "\n\n";
-
-    while(i < label.tamRoute)
-    {
-        if(vetCust[label.vetRoute[i]] != -1)
-        {
-
-            for(int k = i; k < (label.tamRoute - 1); ++k)
-            {
-                label.vetRoute[k] = label.vetRoute[k + 1];
-            }
-
-            label.tamRoute -= 1;
-
-            if(Print && PrintG)
-                std::cout << label << "\n";
-        }
-        else
-        {
-            vetCust[label.vetRoute[i]] = i;
-            i += 1;
-        }
-    }
-}
-*/
-
 LabelingAlgorithmNS::Label *LabelingAlgorithmNS::LabelingData::getBestLabel(int cust)
 {
     MatBucket &matBucket = vetMatBucketForward[cust];
@@ -1720,7 +1435,6 @@ void LabelingAlgorithmNS::LabelingData::setupGraphBucket()
     std::cout << "Num nodes: " << vetNumSteps[0] * vetNumSteps[1] << "\n";
     std::cout << "Num steps: " << vetNumSteps[0] << "; " << vetNumSteps[1] << "\n\n";
 
-    // for(int cust=1; cust < numCust; ++cust)
     {
         for(int i = 0; i < vetNumSteps[0]; ++i)
         {
@@ -1734,9 +1448,6 @@ void LabelingAlgorithmNS::LabelingData::setupGraphBucket()
                     {
                         int nodeId1 = getIndexGraphBucket(ii, jj);
                         graphBucket.addArc(nodeId0, nodeId1, 1.0);
-                        // std::cout<<"Add arc: ("<<nodeId0<<",
-                        // "<<nodeId1<<")\t"<<"i("<<i<<"), j("<<j<<"), ii("<<ii<<"),
-                        // jj("<<jj<<")\n";
                     }
                 }
             }
@@ -1753,7 +1464,6 @@ void LabelingAlgorithmNS::LabelingData::dominanceInterBuckets(
     Eigen::VectorX<MatBucket> &vetMatBucket,
     TypeLabel                  typeLabel)
 {
-    // return;
     if(Print && PrintG)
         std::cout << "dominanceInterBuckets\n\n";
     // Bucked (i, j) pode dominar bucked (i', j') onde i' > i e j' > j;
@@ -1784,7 +1494,7 @@ void LabelingAlgorithmNS::LabelingData::dominanceInterBuckets(
 
                         int t1;
                         // TODO: FIX
-                        bool completeDominance = true; // true;
+                        bool completeDominance = true;
 
                         if(typeLabel == Forward && ii > i && jj > j)
                             completeDominance = false;
@@ -1809,13 +1519,8 @@ void LabelingAlgorithmNS::LabelingData::dominanceInterBuckets(
                                 else
                                     dominance = checkDominanceSubSet(*label0, *label1);
 
-                                // if(checkCompleteDominance(*label0, *label1, numRes))//
-                                // && !checkDominance(*label1, *label0, numRes))
                                 if(dominance)
                                 {
-                                    // std::cout<<"Domina\n";
-                                    //  Rm label1
-                                    // eraseLabelFromSet(b1.vetPtrLabel[t1], setLabel);
 
                                     Label *label = b1.vetPtrLabel[t1];
                                     if(label != labelHeap.vet[label->posHeap])
@@ -1828,39 +1533,26 @@ void LabelingAlgorithmNS::LabelingData::dominanceInterBuckets(
                                     }
 
                                     labelHeap.deleteKey(b1.vetPtrLabel[t1]->posHeap);
-                                    // bucket.vetPtrLabel[k]->active = false;
                                     vetLabelPoolG[cust].delT(b1.vetPtrLabel[t1]);
 
                                     if(t1 == (b1.sizeVetPtrLabel - 1))
                                     {
-                                        // labelPool.delT(bucket.vetPtrLabel[k]);
                                         b1.vetPtrLabel[t1] = nullptr;
                                     }
                                     else
                                     {
-                                        // std::swap(b1.vetPtrLabel[t1],
-                                        // b1.vetPtrLabel[b1.sizeVetPtrLabel-1]);
                                         for(int i = t1; i < (b1.sizeVetPtrLabel - 1); ++i)
                                         {
                                             b1.vetPtrLabel[i] = b1.vetPtrLabel[i + 1];
                                             b1.vetPtrLabel[i]->posBucket = i;
                                         }
 
-                                        // labelPool.delT(bucket.vetPtrLabel[bucket.sizeVetPtrLabel-1]);
                                         b1.vetPtrLabel[b1.sizeVetPtrLabel - 1] = nullptr;
                                     }
 
                                     b1.sizeVetPtrLabel -= 1;
 
                                     numDel += 1;
-                                    /*
-                                    if(labelHeap.heapSize < int(0.7*localNumMaxLabel))
-                                    {
-                                        //if(Print && PrintG)
-                                            std::cout<<"\t"<<"FORAM DELETADOS:
-                                    "<<numDel<<" LABELS\n\n"; return;
-                                    }
-                                    */
                                     continue;
                                 }
                                 else
@@ -1873,8 +1565,6 @@ void LabelingAlgorithmNS::LabelingData::dominanceInterBuckets(
         }
     }
 
-    // if(Print && PrintG)
-    // std::cout<<"\t"<<"FORAM DELETADOS: "<<numDel<<" LABELS\n\n";
 }
 
 bool LabelingAlgorithmNS::checkDistance(
@@ -1892,58 +1582,6 @@ bool LabelingAlgorithmNS::checkDistance(
 
     return true;
 }
-
-/*
-bool LabelingAlgorithmNS::containRoute(
-    const Eigen::Array<Label *, 1, NumMaxSolSubProb> &vetLabel,
-    int                                                            numSol,
-    Label                                                         *label)
-{
-    if(numSol == 0)
-        return false;
-
-    for(int i = 0; i < numSol; ++i)
-    {
-        if(vetLabel[i]->tamRoute != label->tamRoute)
-            continue;
-
-        bool equal = true;
-        for(int ii = 0; ii < label->tamRoute; ++ii)
-        {
-            if(vetLabel[i]->vetRoute[ii] != label->vetRoute[ii])
-            {
-                equal = false;
-                break;
-            }
-        }
-
-        if(equal)
-            return true;
-    }
-
-    return false;
-}
-*/
-
-/*
-bool LabelingAlgorithmNS::labelHaveRoute(Vector<VectorI> &vetRoute, Label *label)
-{
-    if(vetRoute.empty() || !TrackingRoutes)
-        return false;
-
-    for(const VectorI &route : vetRoute)
-    {
-        int min = std::min((int)route.size(), label->tamRoute);
-        for(int i = 0; i < min; ++i)
-        {
-            if(route[i] != label->vetRoute[i] && route[i] != 0)
-                return false;
-        }
-    }
-
-    return true;
-}
-*/
 
 /** **************************************************************************************
  *  **************************************************************************************
@@ -2072,13 +1710,9 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketForward(int           cust,
             break;
     }
 
-    // std::cout<<"end while\n\n";
-
     // Labels before correctPos can dominate labelPtrAux;
     for(int ii = 0; ii < before; ++ii)
     {
-        // if(posEqual > 0 && ii == posEqual)
-        //     break;
 
         bool canDomindate = true;
         for(int r = 1; r < numRes; ++r)
@@ -2096,7 +1730,6 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketForward(int           cust,
         {
             if(checkDominanceSubSet(*bucketPtr->vetPtrLabel[ii], *labelPtrAux))
             {
-                // labelPoolG.delT(labelPtrAux);
                 labelPtrAux = nullptr;
                 return nullptr;
             }
@@ -2159,296 +1792,6 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketForward(int           cust,
     return bucketPtr;
 }
 
-/*
-
-Bucket* LabelingAlgorithmNS::dominanceIntraBucketForward(int           cust,
-                                                         Label*        labelPtrAux,
-                                                         LabelingData& lData,
-                                                         LabelHeap&    labelHeap,
-                                                         int           numRes,
-                                                         int           dest,
-                                                         int&          correctPos)
-{
-    const bool rmFromHeap = (cust != dest);
-    Bucket* bucketPtr = nullptr;
-
-    if(cust != dest)
-    {
-        // Find index from resources
-        int i = lData.getIndex(0, labelPtrAux->vetResources[0]);
-        int j = 0;
-        if(lData.numMainResources > 1)
-            j = lData.getIndex(1, labelPtrAux->vetResources[1]);
-
-        labelPtrAux->i = i;
-        labelPtrAux->j = j;
-        labelPtrAux->cust = cust;
-
-        if(Print)
-            std::cout << "\t\ti(" << i << "); j(" << j << ")\n";
-
-        if(labelPtrAux->typeLabel == Forward)
-            bucketPtr = &lData.vetMatBucketForward[cust].mat(i, j);
-        else
-            bucketPtr = &lData.vetMatBucketBackward[cust].mat(i, j);
-    }
-    else
-    {
-
-        labelPtrAux->i = 0;
-        labelPtrAux->j = 0;
-        labelPtrAux->cust = cust;
-
-        bucketPtr = &lData.vetMatBucketForward[cust].mat(0, 0);
-    }
-
-    correctPos = 0;
-    while(correctPos < bucketPtr->sizeVetPtrLabel)
-    {
-        if(bucketPtr->vetPtrLabel[correctPos]->vetResources[0] <=
-labelPtrAux->vetResources[0]) correctPos += 1; else break;
-    }
-
-    // Labels before correctPos can dominate labelPtrAux;
-    for(int ii=0; ii < correctPos; ++ii)
-    {
-        bool canDomindate = true;
-        for(int r=1; r < numRes; ++r)
-        {
-            if(bucketPtr->vetPtrLabel[ii]->vetResources[r] > labelPtrAux->vetResources[r])
-            {
-                canDomindate = false;
-                break;
-            }
-        }
-
-        if(canDomindate)
-        {
-            if(checkDominanceSubSet(*bucketPtr->vetPtrLabel[ii], *labelPtrAux))
-            {
-
-                //labelPoolG.delT(labelPtrAux);
-                labelPtrAux = nullptr;
-                return nullptr;
-            }
-        }
-    }
-
-    // Search for labels with have equal resources
-
-    // Labels after correctPos (inclusive) can be dominated by labelPtrAux
-    int bucketSizeVetPtrLabel = bucketPtr->sizeVetPtrLabel;
-    int ii = correctPos;
-
-    while(ii < bucketSizeVetPtrLabel)
-    {
-        bool canDominate = true;
-        for(int r=1; r < numRes; ++r)
-        {
-            if(labelPtrAux->vetResources[r] > bucketPtr->vetPtrLabel[ii]->vetResources[r])
-            {
-                canDominate = false;
-                break;
-            }
-        }
-
-        if(canDominate)
-        {
-            if(checkDominanceSubSet(*labelPtrAux, *bucketPtr->vetPtrLabel[ii]))
-            {
-                // Remove bucket.vetPtrLabel[ii]
-                if(rmFromHeap)
-                    labelHeap.deleteKey(bucketPtr->vetPtrLabel[ii]->posHeap);
-
-                labelPoolG.delT(bucketPtr->vetPtrLabel[ii]);
-
-                for(int t=ii; t < (bucketPtr->sizeVetPtrLabel-1); ++t)
-                {
-                    bucketPtr->vetPtrLabel[t] = bucketPtr->vetPtrLabel[t+1];
-                    bucketPtr->vetPtrLabel[t]->posBucket = t;
-                }
-
-
-                bucketPtr->sizeVetPtrLabel -= 1;
-                bucketSizeVetPtrLabel  -= 1;
-                continue; // while ii
-            }
-        }
-
-        ii += 1;
-    }
-
-    if(labelPtrAux == nullptr)
-        return nullptr;
-
-    maxDistG = std::max(maxDistG, labelPtrAux->vetResources[0]);
-    minDistG = std::min(minDistG, labelPtrAux->vetResources[0]);
-
-    labelPtrAux->active = true;
-
-    return bucketPtr;
-
-}
-
-*/
-
-/*
- *
- *
-Bucket* LabelingAlgorithmNS::dominanceIntraBucketBackward(int cust, Label*
-labelPtrAux, LabelingData& 			lData, LabelHeap&
-labelHeap, int           			numRes, int dest, int&
-correctPos)
-{
-    // TODO Altera vetMatBucketBackward
-
-    const bool rmFromHeap = (cust != dest);
-    Bucket* bucketPtr = nullptr;
-
-    if(cust != dest)
-    {
-        // Find index from resources
-        int i = lData.getIndex(0, labelPtrAux->vetResources[0]);
-        int j = 0;
-        if(lData.numMainResources > 1)
-            j = lData.getIndex(1, labelPtrAux->vetResources[1]);
-
-        labelPtrAux->i = i;
-        labelPtrAux->j = j;
-        labelPtrAux->cust = cust;
-
-        if(Print)
-            std::cout << "\t\ti(" << i << "); j(" << j << ")\n";
-
-        bucketPtr = &lData.vetMatBucketBackward[cust].mat(i, j);
-    }
-    else
-    {
-
-        PRINT_DEBUG("", "");
-        std::cout<<"cust("<<cust<<"), dest("<<dest<<")\n";
-        throw "ERROR";
-
-        labelPtrAux->i = 0;
-        labelPtrAux->j = 0;
-        labelPtrAux->cust = cust;
-        bucketPtr = &lData.vetMatBucketForward[cust].mat(0, 0);
-    }
-
-    if(bucketPtr->sizeVetPtrLabel == 0)
-    {
-        correctPos = 0;
-        return bucketPtr;
-    }
-
-    correctPos = 0;
-    while(correctPos < bucketPtr->sizeVetPtrLabel)
-    {
-        if(doubleLess(bucketPtr->vetPtrLabel[correctPos]->vetResources[0],
-labelPtrAux->vetResources[0], FloatEp)) correctPos += 1; else break;
-    }
-
-    // TODO check
-    while(correctPos < bucketPtr->sizeVetPtrLabel)
-    {
-        if(doubleEqual(bucketPtr->vetPtrLabel[correctPos]->vetResources[0],
-labelPtrAux->vetResources[0], FloatEp))
-        {
-            if(doubleLessEqual(labelPtrAux->vetResources[1],
-bucketPtr->vetPtrLabel[correctPos]->vetResources[1], FloatEp)) correctPos += 1; else
-            break;
-        }
-        else
-            break;
-    }
-
-
-    // Labels before correctPos can dominate labelPtrAux;
-    for(int ii=0; ii < correctPos; ++ii)
-    {
-        bool canDomindate = true;
-        if(canDomindate)
-        {
-            if(checkDominanceSubSet(*bucketPtr->vetPtrLabel[ii], *labelPtrAux))
-            {
-
-                //labelPoolG.delT(labelPtrAux);
-                labelPtrAux = nullptr;
-                return nullptr;
-            }
-        }
-    }
-
-    // Search for labels with have equal resources
-
-    // Labels after correctPos (inclusive) can be dominated by labelPtrAux
-    int bucketSizeVetPtrLabel = bucketPtr->sizeVetPtrLabel;
-    int ii = correctPos;
-
-    while(ii < bucketSizeVetPtrLabel)
-    {
-        bool canDominate = true;
-        for(int r=1; r < numRes; ++r)
-        {
-            if(labelPtrAux->vetResources[r] < bucketPtr->vetPtrLabel[ii]->vetResources[r])
-            {
-                canDominate = false;
-                break;
-            }
-        }
-
-        if(canDominate)
-        {
-            if(checkDominanceSubSet(*labelPtrAux, *bucketPtr->vetPtrLabel[ii]))
-            {
-
-                if(Print && labelHaveRoute(vetRoteG, bucketPtr->vetPtrLabel[ii]))
-                {
-                    std::cout<<"AQUI!";
-                    PRINT_DEBUG("", "");
-                    throw "ERROR";
-                }
-
-
-                // Remove bucket.vetPtrLabel[ii]
-                if(rmFromHeap)
-                {
-                    labelHeap.deleteKey(bucketPtr->vetPtrLabel[ii]->posHeap);
-                }
-
-                labelPoolG.delT(bucketPtr->vetPtrLabel[ii]);
-
-                for(int t=ii; t < (bucketPtr->sizeVetPtrLabel-1); ++t)
-                {
-                    bucketPtr->vetPtrLabel[t] = bucketPtr->vetPtrLabel[t+1];
-                    bucketPtr->vetPtrLabel[t]->posBucket = t;
-                }
-
-
-                bucketPtr->sizeVetPtrLabel -= 1;
-                bucketSizeVetPtrLabel  -= 1;
-                continue; // while ii
-            }
-        }
-
-        ii += 1;
-    }
-
-    if(labelPtrAux == nullptr)
-        return nullptr;
-
-    maxDistG = std::max(maxDistG, labelPtrAux->vetResources[0]);
-    minDistG = std::min(minDistG, labelPtrAux->vetResources[0]);
-
-    labelPtrAux->active = true;
-
-    return bucketPtr;
-
-}
-
- *
- * */
-
 /**
  * @brief LabelingAlgorithmNS::dominanceIntraBucketBackward
  * @param cust
@@ -2469,35 +1812,8 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketBackward(int           cust,
                                                           int          &correctPos)
 {
 
-    // std::cout<<"dominanceIntraBucketBackward\n\n";
-
     const bool rmFromHeap = (cust != dest);
     Bucket    *bucketPtr = nullptr;
-
-    // RM ini
-
-    /*
-    Label l0;
-    Label l1;
-
-    l0.active          = true;
-    l0.vetResources[0] = -14007.0;
-    l0.vetResources[1] = 600.0;
-
-    l1.active          = true;
-    l1.vetResources[0] = -14008.0;
-    l1.vetResources[1] = 600.0;
-
-    std::cout<<"Aqui\n";
-
-    bucketPtr = new Bucket();
-    bucketPtr->addLabel(&l0);
-    bucketPtr->sizeVetPtrLabel = 1;
-    labelPtrAux = &l1;
-
-    std::cout<<bucketPtr->print(2)<<"\n";
-    */
-    // RM end
 
     if(cust != dest || true)
     {
@@ -2525,8 +1841,6 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketBackward(int           cust,
         bucketPtr = &lData.vetMatBucketForward[cust].mat(0, 0);
     }
 
-    // std::cout<<"\t"<<bucketPtr->print(2)<<"\n";
-
     // Get the correct possition
     correctPos = 0;
     while(correctPos < bucketPtr->sizeVetPtrLabel)
@@ -2538,8 +1852,6 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketBackward(int           cust,
         correctPos += 1;
     }
 
-    // std::cout<<"correctPos: "<<correctPos<<"\n";
-
     int before = correctPos;
 
     // Search for labels with have equal resources
@@ -2549,13 +1861,7 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketBackward(int           cust,
                        labelPtrAux->vetResources[0],
                        FloatEp))
         {
-            // FloatType a = bucketPtr->vetPtrLabel[correctPos]->vetResources[0];
-            // FloatType b = labelPtrAux->vetResources[0];
 
-            // std::cout<<"a == b("<<(a == b)<<"float: "<<doubleEqual(a, b,
-            // FloatEp)<<")\n"; std::cout<<"a = "<<a<<"; b = "<<b<<"\n\n";
-
-            // std::cout<<"equal\n";
             bool equal = true;
             for(int r = 1; r < numRes; ++r)
             {
@@ -2573,7 +1879,6 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketBackward(int           cust,
                 if(checkDominanceSubSet(*bucketPtr->vetPtrLabel[correctPos], *labelPtrAux))
                 {
                     labelPtrAux = nullptr;
-                    // std::cout<<"\nRet null\n";
                     return nullptr;
                 }
                 else if(checkDominanceSubSet(*labelPtrAux, *bucketPtr->vetPtrLabel[correctPos]))
@@ -2601,15 +1906,9 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketBackward(int           cust,
             break;
     }
 
-    // std::cout<<"correctPos: "<<correctPos<<"\n";
-
-    // std::cout<<"end while\n\n";
-
     // Labels before correctPos can dominate labelPtrAux;
     for(int ii = 0; ii < before; ++ii)
     {
-        // if(posEqual > 0 && ii == posEqual)
-        //     break;
 
         bool canDomindate = true;
         for(int r = 1; r < numRes; ++r)
@@ -2627,8 +1926,6 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketBackward(int           cust,
         {
             if(checkDominanceSubSet(*bucketPtr->vetPtrLabel[ii], *labelPtrAux))
             {
-                // labelPoolG.delT(labelPtrAux);
-                // std::cout<<"\nRet null\n";
                 labelPtrAux = nullptr;
                 return nullptr;
             }
@@ -2686,9 +1983,6 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketBackward(int           cust,
 
     labelPtrAux->active = true;
 
-    // std::cout<<"Correct Position is: "<<correctPos<<"\n\n";
-    // PRINT_EXIT();
-
     return bucketPtr;
 }
 
@@ -2709,10 +2003,8 @@ std::pair<bool, bool> LabelingAlgorithmNS::checkCompleteDominancePair(const Labe
     if(l0.typeLabel == Forward)
     {
         // Check the resources
-        // #pragma GCC unroll NumMaxResources
         for(int i = 0; i < numResources; ++i)
         {
-            // if(l0.vetResources[i] > l1.vetResources[i])
             if(doubleGreater(l0.vetResources[i], l1.vetResources[i], FloatEp))
             {
                 l0_dominates = false;
@@ -2774,74 +2066,6 @@ void LabelingAlgorithmNS::convertLabelBackwardToForward(Label                *la
 
     label->typeLabel = Forward;
 }
-
-/*
-bool LabelingAlgorithmNS::LabelingData::compareVetMatBucket(const ArrayResources &vetMaxResouces)
-{
-
-    Label *labelPtr = labelPoolG.getT();
-
-    for(int cust = 1; cust < (numCust - 1); ++cust)
-    {
-        for(int i = 0; i < vetNumSteps[0]; ++i)
-        {
-            for(int j = 0; j < vetNumSteps[1]; ++j)
-            {
-                Bucket &bucket = vetMatBucketBackward[cust].mat(i, j);
-                for(int k = 0; k < bucket.sizeVetPtrLabel; ++k)
-                {
-                    Label *labelBackward = bucket.vetPtrLabel[k];
-                    copyLabel(*labelBackward, *labelPtr, 2);
-                    convertLabelBackwardToForward(labelPtr, vetMaxResouces, 2);
-
-                    labelPtr->i = getIndex(0, labelPtr->vetResources[0]);
-                    labelPtr->j = getIndex(1, labelPtr->vetResources[1]);
-
-                    Bucket &bucketForward = vetMatBucketForward[cust].mat(labelPtr->i, labelPtr->j);
-
-                    if(!searchLabel(labelPtr, bucketForward))
-                    {
-                        std::cout << "ERROR\nLabel: " << *labelPtr
-                                  << ", nao foi achado em vetMatBucketForwar\n";
-                        PRINT_DEBUG("", "");
-                        exit(-1);
-                    }
-                }
-            }
-        }
-    }
-
-    return true;
-}
-*/
-
-/// Search the label in the bucket. The variable label(pointer) is NOT in the bucket, it
-/// is search using the 	resorces and the route
-/*
-bool LabelingAlgorithmNS::searchLabel(Label *label, Bucket &bucket)
-{
-    for(int i = 0; i < bucket.sizeVetPtrLabel; ++i)
-    {
-        Label *labelAux = bucket.vetPtrLabel[i];
-        if(doubleEqual(label->vetResources[0], labelAux->vetResources[0]) &&
-           doubleEqual(label->vetResources[1], labelAux->vetResources[1]))
-        {
-            if(labelAux->tamRoute != label->tamRoute)
-                return false;
-
-            for(int j = 0; j < label->tamRoute; ++j)
-            {
-                if(label->vetRoute[i] != labelAux->vetRoute[i])
-                    return false;
-            }
-
-            return true;
-        }
-    }
-
-    return false;
-}
-*/
 
 Bucket *LabelingAlgorithmNS::dominanceIntraBucketSlow(int           cust,
                                                       Label        *label,
@@ -3163,50 +2387,6 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketSlow(int           cust,
     correctPos = lowerBoundIdx(labelVal, bucketPtr);
     return bucketPtr;
 
-    /*
-    while(i < bucketPtr->sizeVetPtrLabel)
-    {
-        const double currVal = bucketPtr->vetPtrLabel[i]->vetResources[sortRes];
-
-        if(correctPos == -1 && !doubleLess(currVal, labelVal, FloatEp))
-            correctPos = i;
-
-
-        auto [l0_domin, l1_domin] = checkCompleteDominancePair(*label, *bucketPtr->vetPtrLabel[i],
-                                                           numRes);
-
-        // 1. If existing label dominates the new label (or they are identical),
-        //    prune the new label immediately.
-        if(l1_domin)
-        {
-            correctPos = -1;
-            return nullptr;
-        }
-
-        // 2. If new label strictly dominates existing label, remove existing label
-        if(l0_domin)
-        {
-            Label* labelToDelete = bucketPtr->vetPtrLabel[i];
-            labelToDelete->active = false;
-
-            // Shift remaining elements left by 1 to maintain sorted order
-            --bucketPtr->sizeVetPtrLabel;
-            for(int j = i; j < bucketPtr->sizeVetPtrLabel; ++j)
-            {
-                bucketPtr->vetPtrLabel[j] = bucketPtr->vetPtrLabel[j+1];
-                bucketPtr->vetPtrLabel[j]->posBucket = j;
-            }
-
-            continue;
-        }
-
-
-        i += 1;
-
-    }
-    */
-
-
     if(correctPos == -1)
         correctPos = bucketPtr->sizeVetPtrLabel;
 
@@ -3305,21 +2485,6 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketFast1(int           cust,
         return bucketPtr;
     }
 
-    /*
-    while(correctPos < bucketPtr->sizeVetPtrLabel)
-    {
-        if(doubleEqual(bucketPtr->vetPtrLabel[correctPos]->vetResources[0],
-    labelPtrAux->vetResources[0], 1E-5))
-        {
-            if(doubleLessEqual(labelPtrAux->vetResources[1],
-    bucketPtr->vetPtrLabel[correctPos]->vetResources[1], 1E-5)) correctPos += 1; else
-    break;
-        }
-        else
-            break;
-    }
-    */
-
     int min = std::min(correctPos, bucketPtr->sizeVetPtrLabel);
 
     // Labels before correctPos can dominate labelPtrAux;
@@ -3329,8 +2494,6 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketFast1(int           cust,
 
         for(int r = 1; r < numRes; ++r)
         {
-            // if(!doubleLess(bucketPtr->vetPtrLabel[ii]->vetResources[r],
-            // labelPtrAux->vetResources[r], (FloatType)1E-5))
             if(!(bucketPtr->vetPtrLabel[ii]->vetResources[r] < labelPtrAux->vetResources[r]))
             {
                 canDomindate = false;
@@ -3343,7 +2506,6 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketFast1(int           cust,
             if(checkDominanceSubSet(*bucketPtr->vetPtrLabel[ii], *labelPtrAux))
             {
 
-                // labelPoolG.delT(labelPtrAux);
                 correctPos = -1;
                 return nullptr;
             }
@@ -3358,7 +2520,6 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketFast1(int           cust,
         return bucketPtr;
     }
 
-    // while(labelEqual(labelPtrAux, bucketPtr->vetPtrLabel[pos], numRes))
     while(doubleEqual(labelPtrAux->vetResources[0],
                       bucketPtr->vetPtrLabel[pos]->vetResources[0],
                       (FloatType)1E-5))
@@ -3447,8 +2608,6 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketFast1(int           cust,
         bool canDominate = true;
         for(int r = 1; r < numRes; ++r)
         {
-            // if(doubleLess(labelPtrAux->vetResources[r],
-            // bucketPtr->vetPtrLabel[ii]->vetResources[r], (FloatType)1E-5))
             if(labelPtrAux->vetResources[r] < bucketPtr->vetPtrLabel[ii]->vetResources[r])
             {
                 canDominate = false;
@@ -3627,116 +2786,6 @@ void LabelingAlgorithmNS::changeTypeAlg(LabelingTypeAlg &labelingTypeAlg)
         labelingTypeAlg = AlgForward;
 }
 
-/*
-void LabelingAlgorithmNS::writeNgSet(Label *label, const NgSet &ngSet)
-{
-    label->bitSetNg = 0;
-    for(int i = 0; i < (label->tamRoute - 1); ++i)
-    {
-        int cliI = label->vetRoute[i];
-        int cliJ = label->vetRoute[i + 1];
-
-        if(ngSet.contain(cliJ, cliI))
-            label->bitSetNg[cliJ] = true;
-    }
-}
-*/
-
-/*
-Label *LabelingAlgorithmNS::mergeForwardAndBackward(Label                *forwardPtr,
-                                                    Label                *backwardPtr,
-                                                    const ArrayResources &vetMaxResources,
-                                                    const MatBoundRes    &vetVetBound,
-                                                    int                   numResorces,
-                                                    const NgSet          &ngSet)
-{
-    if(forwardPtr->typeLabel == Backward)
-        std::swap(forwardPtr, backwardPtr);
-
-    Label &forward = *forwardPtr;
-    Label &backward = *backwardPtr;
-
-    if(forward.typeLabel != Forward)
-    {
-        std::printf("Error\n foreard label is not of the correct type!\n");
-        PRINT_THROW();
-    }
-
-    if(backward.typeLabel != Backward)
-    {
-        std::printf("Error\n backward label is not of the correct type!\n");
-        PRINT_THROW();
-    }
-
-    if(forward.cust != backward.cust)
-    {
-        std::printf("");
-        PRINT_THROW();
-    }
-
-    Label *result = vetLabelPoolG.getT();
-    result->typeLabel = Forward;
-    result->vetResources[0] = forward.vetResources[0] + backward.vetResources[0];
-
-    if(result->vetResources[0] >= -TolObjSubProb)
-    {
-        vetLabelPoolG.delT(result);
-        return nullptr;
-    }
-
-    bool resourcesOk = true;
-    for(int i = 1; i < numResorces; ++i)
-    {
-        result->vetResources[i] =
-            forward.vetResources[i] + (vetMaxResources[i] - backward.vetResources[i]);
-        resourcesOk =
-            resourcesOk && result->vetResources[i] <= vetVetBound(backward.cust, i).upperBound;
-        resourcesOk =
-            resourcesOk && result->vetResources[i] >= vetVetBound(backward.cust, i).lowerBound;
-    }
-
-    if(!resourcesOk)
-    {
-        vetLabelPoolG.delT(result);
-        return nullptr;
-    }
-
-    // Copy route
-    for(int i = 0; i < forward.tamRoute; ++i)
-        result->vetRoute[i] = forward.vetRoute[i];
-
-    int tam = forward.tamRoute;
-    for(int i = (backward.tamRoute - 2); i >= 0; --i)
-    {
-        result->vetRoute[tam] = backward.vetRoute[i];
-        tam += 1;
-    }
-
-    result->tamRoute = tam;
-    result->active = true;
-    result->bitSetNg = forward.bitSetNg | backward.bitSetNg;
-    result->bitSetNg[0] = true;
-
-    result->i = 0;
-    result->j = 0;
-    result->cust = result->vetRoute[tam - 1];
-    result->posHeap = -1;
-    result->bitSetNg[result->cust] = 1;
-
-    // removeCycles2(*result, numCust);
-    // updateLabelCost(*result, vetMatResCostForward, startLabel);
-
-    if(result->vetResources[0] >= -TolObjSubProb)
-    {
-        vetLabelPoolG.delT(result);
-        result = nullptr;
-    }
-
-    return result;
-}
-*/
-
-
 HashSortRoute::HashSortRoute(SortRoute &sortRoute_) : sortRoute(sortRoute_)
 {
     // https://cseweb.ucsd.edu/~kube/cls/100/Lectures/lec16/lec16-16.html
@@ -3791,7 +2840,6 @@ bool LabelingAlgorithmNS::checkIfAllLabelsInHeapHaveA_Bucket(LabelHeap    &label
         {
             std::cout << "Label was not find in bucket!\n";
             std::cout << *label << "\n\n";
-            // PRINT_EXIT();
             return false;
         }
     }

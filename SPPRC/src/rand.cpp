@@ -11,14 +11,12 @@
 
 unsigned int RandNs::startEngine(unsigned int rd_, bool validoRd)
 {
-    // if(!start_)
     {
         if(!validoRd)
         {
             unsigned int rd = std::random_device{}();
             estado_ = rd;
             engine_ = std::mt19937_64(rd);
-            // engine_ = std::ranlux24(rd);
             start_ = true;
             return rd;
         }
@@ -26,7 +24,6 @@ unsigned int RandNs::startEngine(unsigned int rd_, bool validoRd)
         {
             estado_ = rd_;
             engine_ = std::mt19937_64(rd_);
-            // engine_ = std::ranlux24(rd_);
             start_ = true;
             return rd_;
         }

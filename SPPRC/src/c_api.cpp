@@ -4,6 +4,105 @@ using namespace InstanceVRPTW_NS;
 using namespace LabelingAlgorithmNS;
 using namespace VrpTW_DecompLabelingNS;
 
+// ng-sets built from the distances (setVrpLabelingSubProb) and the customers added to
+// all of them (NgHotCustomersG, sorted).
+static VetBitSet        ngSetBase;
+static std::vector<int> ngHotCusts;
+static int              ngHotIters = 0;     // pricing calls since the last change
+
+// The NgHotCustomersG customers in S of the most loaded cuts go into every ng-set
+// (from the base ng-sets). Ties: lower customer first. Customers in no cut are skipped.
+static void updateNgHotCustomers(const LabelingData &ld, int n)
+{
+    std::vector<int> cnt(n, 0);
+    for(int c = 0; c < ld.sizeVetRank1Cut; ++c)
+        for(int i = 0; i < ld.vetRank1Cut[c].sizeVetS; ++i)
+            ++cnt[ld.vetRank1Cut[c].vetS[i]];
+
+    std::vector<int> order;
+    for(int i = 1; i < n; ++i)
+        if(cnt[i] > 0)
+            order.push_back(i);
+    const int k = std::min<int>(std::max(NgHotCustomersG, 0), (int)order.size());
+    std::partial_sort(order.begin(), order.begin() + k, order.end(),
+                      [&](int a, int b) { return cnt[a] > cnt[b] || (cnt[a] == cnt[b] && a < b); });
+    std::vector<int> hot(order.begin(), order.begin() + k);
+    std::sort(hot.begin(), hot.end());
+
+    ++ngHotIters;
+    if(hot == ngHotCusts || ngHotIters < NgHotMinItersG)
+        return;
+    ngHotIters = 0;
+
+    // Each customer i keeps |N(i)| = NgSetSize: every hot customer added to N(i) replaces
+    // the farthest (from i) customer of N(i) that is not hot.
+    VetBitSet &ng = vrpLabelingSubProb->ngSet.vetNgSet;
+    ng = ngSetBase;
+    std::vector<int> members;
+    for(int i = 1; i < n; ++i)
+    {
+        int numAdd = 0;
+        for(int h : hot)
+            if(h != i && !ng[i][h])
+                ++numAdd;
+        if(numAdd == 0)
+            continue;
+
+        members.clear();
+        for(int j = 1; j < n; ++j)
+            if(ng[i][j] && !std::binary_search(hot.begin(), hot.end(), j))
+                members.push_back(j);
+        std::sort(members.begin(), members.end(), [&](int a, int b) {
+            return instanceVrptw.matDist(i, a) > instanceVrptw.matDist(i, b);
+        });
+        for(int r = 0; r < numAdd && r < (int)members.size(); ++r)
+            ng[i].reset(members[r]);
+        for(int h : hot)
+            if(h != i)
+                ng[i].set(h);
+        if(ng[i].count() != ngSetBase[i].count())
+        {
+            std::printf("updateNgHotCustomers: |N(%d)| = %zu, expected %zu\n", i,
+                        ng[i].count(), ngSetBase[i].count());
+            PRINT_THROW();
+        }
+    }
+
+    if(PrintNgHotG)
+    {
+        std::printf("ngHotCustomers:");
+        for(int h : hot)
+            std::printf(" %d(%d)", h, cnt[h]);
+        std::printf("\n");
+    }
+    ngHotCusts = hot;
+}
+
+extern "C"
+void setNgHotCustomers(int k)
+{
+    NgHotCustomersG = k;
+}
+
+// Current ng-set of node i (customers written to custsOut); returns its size.
+extern "C"
+int getNgSet(int i, int* custsOut)
+{
+    const auto &ng = vrpLabelingSubProb->ngSet.vetNgSet[i];
+    int size = 0;
+    for(int j = 0; j < (int)ng.size(); ++j)
+        if(ng[j])
+            custsOut[size++] = j;
+    return size;
+}
+
+extern "C"
+void setNgHotMinIters(int it)
+{
+    NgHotMinItersG = it;
+    ngHotIters     = it;        // the next call may change the hot customers
+}
+
 extern "C"
 void setInstance(int n)
 {
@@ -16,14 +115,12 @@ void setInstance(int n)
 extern "C"
 void setDistance(int i, int j, int dist)
 {
-    //std::printf("\t%d %d: %d\n", i, j, dist);
     instanceVrptw.matDist(i, j) = dist;
 }
 
 extern "C"
 void setDemand(int i, int dem)
 {
-    //std::printf("%d: %d\n", i, dem);
     instanceVrptw.vetClieDem[i] = dem;
 }
 
@@ -36,13 +133,7 @@ int solveSpprc(double*	reducedCosts,
                int*     isComplete)
 {
     static ArrayReducedCost arrayReducedCost;
-    //PRINT_DEBUG("", "");
     int n = instanceVrptw.numClientes;
-
-    //for(int i=0; i < n*n; ++i)
-    //    std::printf("%.1f ", reducedCosts[i]);
-
-    //std::printf("\n\n");
 
     bool complete = false;
     int numSol =
@@ -75,8 +166,9 @@ void setVrpLabelingSubProb()
 
     vrpLabelingSubProb = new
         VrpLabelingSubProb(instanceVrptw, instanceVrptw.sumDist(), vetMaxResources);
-
-    //std::printf("END OF setVrpLabelingSubProb\n");
+    ngSetBase = vrpLabelingSubProb->ngSet.vetNgSet;
+    ngHotCusts.clear();
+    ngHotIters = NgHotMinItersG;
 }
 
 extern "C"
@@ -117,6 +209,7 @@ int setRank1Cuts(int numCuts, const int* custs, const double* duals, const int* 
     if(numNeg > MaxActiveCuts)
     {
         ld.sizeVetRank1Cut = 0;
+        updateNgHotCustomers(ld, n);
         return -1;
     }
 
@@ -159,6 +252,7 @@ int setRank1Cuts(int numCuts, const int* custs, const double* duals, const int* 
     }
 
     ld.sizeVetRank1Cut = k;                     // updateRank1CutsData() runs in the pricing
+    updateNgHotCustomers(ld, n);
     return k;
 }
 

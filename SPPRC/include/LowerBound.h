@@ -21,7 +21,6 @@ bool getDistLowerBound(const LabelingAlgorithmNS::Vet3D_ResCost &vetMatResCost,
                        const LabelingAlgorithmNS::MatBoundRes   &matBoundRes,
                        EigenMatrixRowD 							&matDp,
                        int                                      &capacityGcd);
-                       //LabelingAlgorithmNS::LabelingData        *lDataPtr);
 
 void copyDistMat(const LabelingAlgorithmNS::Vet3D_ResCost &vetMatResCost, Eigen::MatrixXd &distMat);
 

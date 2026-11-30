@@ -12,19 +12,15 @@
 #define DW_LABELINGALGORITHM_H
 
 #include "Aux.h"
-//#include "DW_Decomp.h"
 #include "LabelingConstants.h"
 #include <Eigen/Eigen>
 #include <bitset>
 #include <boost/array.hpp>
 #include <boost/container/set.hpp>
 #include <boost/unordered_set.hpp>
-// #include <bits/stdc++.h>
 #include "Label.h"
 #include "NgSet.h"
 #include "SrCut.h"
-
-// typedef double FloatType;
 
 namespace LabelingAlgorithmNS
 {
@@ -115,9 +111,7 @@ bool bidirectionalAlgorithm(int                        	numRes,
                             int                        	dest,
                             const NgSet               	&ngSet,
                             LabelingData              	&lData,
-                            //Eigen::MatrixXd           &matColX,
                             int                       	&numSol,
-                            //FloatType                  labelStart,
                             int                        	NumMaxLabePerBucket,
                             bool                       	dominaceCheck,
                             FloatType                 	&maxDist,
@@ -125,7 +119,6 @@ bool bidirectionalAlgorithm(int                        	numRes,
                             bool                       	exact,
                             LabelingTypeAlg            	labelingTypeAlg,
                             bool                       	arc,
-                            //Eigen::VectorXd           *vetLowerBoundRedCost,
                             EigenMatrixRowD       		*ptrMatDp,
                             double                     	percentage,
                             int*					   	vetSol,
@@ -143,7 +136,6 @@ inline __attribute__((always_inline)) bool checkDominanceSubSet(const Label &l0,
     return (l0.bitSetNg & l1.bitSetNg) == l0.bitSetNg;
 }
 
-// inline __attribute__((always_inline))
 std::pair<bool, bool> checkCompleteDominancePair(const Label &l0, const Label &l1, int numResources);
 
 
@@ -333,7 +325,6 @@ Bucket *dominanceIntraBucketBackward(int           cust,
                                      int           dest,
                                      int          &correctPos);
 
-// inline __attribute__((always_inline))
 Bucket *dominanceIntraBucketSlow(int           cust,
                                  Label        *label,
                                  LabelingData &lData,
@@ -369,26 +360,6 @@ bool dominanceInterBuckets(int           cust,
 
 void changeTypeAlg(LabelingTypeAlg &labelingTypeAlg);
 
-/*
-Label *mergeForwardAndBackward(Label                *forwardPtr,
-                               Label                *backwardPtr,
-                               const ArrayResources &vetMaxResources,
-                               const MatBoundRes    &vetVetBound,
-                               int                   numResorces,
-                               const NgSet          &ngSet);
-*/
-
-/*
-{
-    if(label->typeLabel == Forward)
-        return dominanceIntraBucketForward(cust, label, lData, labelHeap, numRes, dest,
-correctPos); else return dominanceIntraBucketBackward(cust, label, lData, labelHeap,
-numRes, 0, correctPos);
-}
-*/
-
-
-//void        writeNgSet(Label *label, const NgSet &ngset);
 void        startGlobalMemory(const Vector<VectorI> &vetRoutes);
 void        addToVetRoutesG(const VectorI &route);
 void        cleanVetRouteG();

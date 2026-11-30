@@ -51,14 +51,9 @@ template <typename T>
 struct Graph
 {
 
-    // private:
-
     int64_t numVertices = 0;
-    // int64_t numArcs      = 0;
     std::vector<std::map<int64_t, T>> arcs;    // Arcs of vertice i
     std::vector<Arc>                  vetArcs; // All arcs of G
-
-    // public:
 
     explicit Graph(int64_t numV) : numVertices(numV)
     {

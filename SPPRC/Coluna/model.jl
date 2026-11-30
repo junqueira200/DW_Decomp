@@ -122,7 +122,6 @@ function buildSpVarCache!(cbdata, model, x)
     spVarCacheForm[] = form
     return
 end
-#include("instanceCVRP.jl")
 
 
 # Strong branching (false = Coluna's default: most fractional arc, no evaluation).
@@ -140,12 +139,20 @@ end
 # nodes are not counted by maxnumnodes (after_conquer! is not called for them).
 global UseStrongBranching::Bool = true
 const SbNumCandLP = 20
-const SbNumCandCG = 3
+const SbNumCandCG = 2
 const SbVerbose   = false   # true = print the score of every candidate
 # Capacity cut rounds in strong-branching phase 2. Coluna does not conquer the chosen
 # children again, so these are the only cut rounds at the non-root nodes (0 = cuts only
 # at the root).
 const SbCutRounds = 2
+
+# Branching on edges x_ij + x_ji (EdgeBranching.jl) instead of single arcs; the arc rule
+# stays with a lower priority for edge-integer solutions with fractional arcs.
+const UseEdgeBranching = true
+branchingRules() = UseEdgeBranching ?
+    [Coluna.Branching.PrioritisedBranchingRule(Coluna.Algorithm.EdgeBranchingRule(), 2.0, 2.0),
+     Coluna.Branching.PrioritisedBranchingRule(Coluna.Algorithm.SingleVarBranchingRule(), 1.0, 1.0)] :
+    [Coluna.Branching.PrioritisedBranchingRule(Coluna.Algorithm.SingleVarBranchingRule(), 1.0, 1.0)]
 
 # Marks the end of the root. Runs in strong-branching phase 2 before each cut round, so
 # the cut callback never treats a call from a child node as a root round (the root arc
@@ -174,6 +181,7 @@ include(joinpath(@__DIR__, "CplexSync.jl"))      # batch deletion when syncing w
 include(joinpath(@__DIR__, "CutInsert.jl"))      # faster cut coefficients on the columns
 include(joinpath(@__DIR__, "Timers.jl"))         # extra sections in Coluna's timer table (@ctime)
 include(joinpath(@__DIR__, "Rank1Cuts.jl"))      # rank-1 (subset-row) cuts, non-robust
+include(joinpath(@__DIR__, "EdgeBranching.jl"))  # branching on edges x_ij + x_ji
 
 # Same column generation everywhere (tree nodes and strong branching).
 # Smoothing factor of the dual stabilization (1.0 = automatic, self-adjusting).
@@ -183,9 +191,7 @@ const ColGenSmoothing = 1.0
 colgenHelpersSetSmoothing!(ColGenSmoothing)
 colgenAlgo() = Coluna.Algorithm.ColumnGeneration(
     max_nb_iterations = 1000000,
-    #show_column_already_inserted_warning = true,
     smoothing_stabilization = ColGenSmoothing,
-    #stages_pricing_solver_ids = [2, 1],
     redcost_tol = 1E-3
 )
 
@@ -206,8 +212,7 @@ function strongBranchingAlgo()
                     max_nb_cut_rounds = SbCutRounds),
                 Coluna.Algorithm.ProductScore()),
         ],
-        rules = [Coluna.Branching.PrioritisedBranchingRule(
-                    Coluna.Algorithm.SingleVarBranchingRule(), 1.0, 1.0)],
+        rules = branchingRules(),
         selection_criterion = Coluna.Algorithm.MostFractionalCriterion(),
         verbose = SbVerbose
     )
@@ -218,7 +223,8 @@ function createModel(inst::CvrpData; primalBound::Float64 = Inf)
 
     @axis(VehicleTypes, [1])
 
-    dividealg = UseStrongBranching ? strongBranchingAlgo() : Coluna.Algorithm.ClassicBranching()
+    dividealg = UseStrongBranching ? strongBranchingAlgo() :
+                Coluna.Algorithm.ClassicBranching(rules = branchingRules())
 
     coluna = optimizer_with_attributes(
         Coluna.Optimizer,
@@ -265,8 +271,6 @@ function createModel(inst::CvrpData; primalBound::Float64 = Inf)
         BD.customvars!(model, RouteData)
         BD.customconstrs!(model, R1CutData)
     end
-    #println(x)
-    #println(inst.arcs)
     
     @constraint(model, visit[i in inst.customers], sum(x[1, a] for a in inst.arcs if a[2] == i) == 1)
     @constraint(model, numVeicles, sum(x[1, (0, i)] for i in inst.customers) <= inst.numberOfVehicles)
@@ -547,7 +551,6 @@ function submitRoutesToColuna(routes::Vector{Vector{Int}}, cbdata, sp_id, model,
             printInfo && println("Error, route is not negative. Value: ", sol_rc)
 
         end
-        #println(sol_rc)
     end
 
     return best_rc
@@ -556,15 +559,10 @@ end
 function pricing_callback_heuristic(cbdata, model, x)
 
     printInfo && println("--> Running heuristic pricing callback")
-    #@show propertynames(cbdata.form)
-    #exit(-1)
 
     dual_bound = cbdata.dual_bound
     primal_solutions = cbdata.primal_solutions
 
-    #@info "primal_solutions: " propertynames(cbdata.primal_solutions)
-    #@info "cbdata fields: " propertynames(cbdata)
-    #println("--> Running pricing callback")
 
     sp_id = BD.callback_spid(cbdata, model)
     
@@ -621,7 +619,6 @@ function pricing_callback_heuristic(cbdata, model, x)
     
 
     actual_size = sizeVetRoutesOutput[]
-    #println("Number of integers returned: ", actual_size)
 
 
 
@@ -645,7 +642,6 @@ function pricing_callback_heuristic(cbdata, model, x)
     end
 
     printInfo && println("\tBest reduced cost: $best_rc; numGeneratedRoutes: $numGeneratedRoutes")
-    #println("\n\n********************************\n")
     return
 end
 
@@ -671,7 +667,6 @@ function pricing_callback_exact(cbdata, model, x)
                 isComplete)
 
     actual_size = sizeVetRoutesOutput[]
-    #println("Number of integers returned: ", actual_size)
 
 
     # If no routes were found
@@ -690,6 +685,5 @@ function pricing_callback_exact(cbdata, model, x)
                (isComplete[] == 1 && r1Complete[]) ? best_rc : -Inf)
 
     printInfo && println("\tBest reduced cost: $best_rc; numGeneratedRoutes: $numGeneratedRoutes")
-    #println("\n\n********************************\n")
     return
 end

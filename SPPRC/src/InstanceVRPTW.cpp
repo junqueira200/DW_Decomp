@@ -8,7 +8,6 @@
 InstanceVRPTW_NS::InstanceVRPTW::InstanceVRPTW(int numClie_)
 {
     numClientes = numClie_;
-    //    numVeic     = numVeic_;
 
     matDist = EigenMatrixRowD(numClientes, numClientes);
     vetClieTime = Eigen::VectorX<ClieTime>(numClientes);
@@ -154,7 +153,6 @@ void InstanceVRPTW_NS::leInstanciaAugerat(const std::string &strFile, InstanceVR
 
     std::cout << "numClientes: " << numClientes << "; cap: " << capVeic << "\n\n";
 
-    //    instancia->matrixDistancia.resize(numClientes, numClientes, false);
     instCvrp = InstanceVRPTW(numClientes + 1);
     instCvrp.capVeic = capVeic;
 
@@ -167,8 +165,6 @@ void InstanceVRPTW_NS::leInstanciaAugerat(const std::string &strFile, InstanceVR
     {
 
         file >> aux >> vetorX[i] >> vetorY[i];
-
-        // cout<<i<<" "<<vetorX[i]<<" "<<vetorY[i]<<"\n";
     }
 
     vetorX[numClientes] = vetorX[0];
@@ -189,7 +185,6 @@ void InstanceVRPTW_NS::leInstanciaAugerat(const std::string &strFile, InstanceVR
         }
     }
 
-    // instancia->demanda = new int[numClientes];
     int demandaTotal = 0;
 
     for(int i = 0; i < numClientes; ++i)

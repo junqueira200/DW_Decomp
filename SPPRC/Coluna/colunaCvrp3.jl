@@ -12,8 +12,6 @@ instStr = "E-n101-k8"
 CVRPLIB.cache_loaded[] = true; CVRPLIB.instance_id_cache[instStr] = 0
 global inst::CvrpData = createInstance(instStr) # E-n76-k7 E-n13-k4 E-n33-k4 
 
-#print("sumWeights: ", sumWeights, "\n\n")
-#exit(-1)
 
 global vetReducedCosts::Vector{Float64}       = zeros(inst.n*inst.n)
 global vetRoutesOutput::Vector{Cint}          = zeros(Cint, getSizeVetRoutesOutput())

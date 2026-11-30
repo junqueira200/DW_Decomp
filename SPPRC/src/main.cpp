@@ -9,7 +9,6 @@
 #include "VrpTW_DecompLabeling.h"
 #include <filesystem>
 #include <iostream>
-// #include <bits/stdc++.h>
 #include "Ig.h"
 #include "InputOutput.h"
 #include "Instancia.h"
@@ -23,7 +22,6 @@ extern "C"
 #include <stdio.h>
 }
 
-// import teste;
 //  http://vrp.galgos.inf.puc-rio.br
 
 using namespace InstanceVRPTW_NS;
@@ -45,65 +43,6 @@ void computeMeanMaxMin();
 
 int main(int argc, const char **argv)
 {
-
-    /*
-
-    int dim = 10;
-    int maxNoOfCuts = 10;
-    CnstrMgrPointer cutsCMP;
-    CnstrMgrPointer oldCutsCMP;
-
-    CMGR_CreateCMgr(&cutsCMP, dim);
-    CMGR_CreateCMgr(&oldCutsCMP, dim);
-
-    double EpsForIntegrality = 1E-5;
-    double MaxViolation;
-    char IntegerAndFeasible;
-
-    int n_customers = 5;
-    int noOfEdeges = 9;
-    int demand[] = {8, 18, 1, 13};
-    int capacity = 20;
-
-    int edge_head[] = {0, 0, 0, 0, 1, 1, 2, 2, 3};
-    int edge_tail[] = {1, 2, 3, 4, 2, 3, 3, 4, 4};
-
-    double edge_x[] = {0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5};
-
-    CAPSEP_SeparateCapCuts(n_customers, demand, capacity, noOfEdeges, edge_tail,
-    edge_head, edge_x, oldCutsCMP, maxNoOfCuts, EpsForIntegrality, &IntegerAndFeasible,
-    &MaxViolation, cutsCMP);
-
-    std::cout<<"Size: "<<cutsCMP->Size<<"\n";
-    std::cout<<"IntegerAndFeasible: "<<(int)IntegerAndFeasible<<"\n";
-
-    int i, j, Listsize;
-    double rhs;
-    int List[] = {-1, -1, -1, -1, -1};
-
-
-    for(i=0; i < cutsCMP->Size; ++i)
-    {
-        Listsize = 0;
-        std::cout<<"IntListSize: "<<cutsCMP->CPL[i]->IntListSize<<"\nList: ";
-        for(j=1; j <= cutsCMP->CPL[i]->IntListSize; ++j)
-        {
-            List[++Listsize] = cutsCMP->CPL[i]->IntList[j];
-        }
-
-        for(int j=1; j <= Listsize; ++j)
-            std::cout<<List[j]<<" ";
-
-        rhs = cutsCMP->CPL[i]->RHS;
-        std::cout<<"\nRhs: "<<rhs<<"\n\n";
-
-    }
-
-    CMGR_FreeMemCMgr(&cutsCMP);
-    CMGR_FreeMemCMgr(&oldCutsCMP);
-
-    return 0;
-    */
 
     // **************************************************************************************
 
@@ -135,36 +74,10 @@ int main(int argc, const char **argv)
         instanciaG = Instance(instVrpTw.numClientes, instVrpTw.numClientes - 1, instVrpTw.numVeic);
         convertInstance(instVrpTw, instanciaG);
 
-        // RouteHash routeHash;
-        // enumerateRoutes(instVrpTw, 5, routeHash);
-        // return 0;
-
-        // getSubInstancia(15, instVrpTw);
         ArrayResources vetMaxResources;
         vetMaxResources[1] = instVrpTw.capVeic;
 
         VrpLabelingSubProb vrpLabelingSubProb(instVrpTw, instVrpTw.sumDist(), vetMaxResources);
-        // Cvrp_DecompLabelingNS::CvrpLabelingSubProb vrpLabelingSubProb(instVrpTw,
-        // instVrpTw.sumDist());
-
-        /*
-        ArrayResources vetMaxResouces;
-        vetMaxResouces[1] = instVrpTw.capVeic;
-        Label label;
-        label.typeLabel = Backward;
-        label.active = true;
-        label.cust   = 5;
-        label.vetResources[0] = 0.0;
-        label.vetResources[1] = 149.0;
-
-        Index index = vrpLabelingSubProb.labelingData.getListOfIndexForMerge(label,
-        vetMaxResouces);
-
-        std::printf("Start: %d; %d\n", index.start(0), index.start(1));
-        std::printf("End: %d; %d\n", index.end(0), index.end(1));
-
-        return 0;
-        */
 
         int option = input.labelingType;
         if(option == 1)
@@ -183,16 +96,12 @@ int main(int argc, const char **argv)
         GRBEnv   grbEnv;
         GRBModel model(grbEnv);
         criaMestre(instVrpTw, model);
-        // vrpLabelingSubProb.createMaster(model);
 
         double distVarA = 100 * std::max(somaDist(instVrpTw), 0.0);
-        // VrpSubProb vrpSubProb(grbEnv, instVrpTw);
 
         DW_DecompNS::AuxData auxVectors;
         auxVectors.vetPairSubProb.push_back(
             std::make_pair(0, instVrpTw.numClientes * instVrpTw.numClientes));
-        // auxVectors.vetPairSubProb.push_back(std::make_pair(0, ((instVrpTw.numClientes *
-        // (instVrpTw.numClientes-1))/2)));
 
         for(std::pair<int, int> &pair : auxVectors.vetPairSubProb)
         {
@@ -231,15 +140,12 @@ int main(int argc, const char **argv)
 
                     int cliI = rota.vetRota[t];
                     int cliJ = rota.vetRota[t + 1];
-                    // std::cout<<"\t"<<cliI<<", "<<cliJ<<"\n";
                     int index = VrpTW_DecompLabelingNS::getIndex(cliI, cliJ, instVrpTw.numClientes);
                     vetX[index] = 1;
                 }
                 auxVectors.vetColConvCooef[0] = 1;
                 decompNode.addColumnX(rota.distTotal, numRotas, auxVectors, vetX);
                 numRotas += 1;
-
-                // std::cout<<"\n\n";
             }
         }
 
@@ -250,10 +156,8 @@ int main(int argc, const char **argv)
         std::cout << "NumRotas: " << numRotas << "\n\n";
 
         decompNode.rhsConv = instVrpTw.numVeic;
-        // DepthFirst depthFirst;
         MinFuncObj   minFuncObj;
         SimpleDiving simpleDiving;
-        // StrongBranch branch;
         SimpleStrongBranch branch;
 
         StatisticsData statisticD;
@@ -274,64 +178,10 @@ int main(int argc, const char **argv)
                                 (SearchDataInter *)&minFuncObj,
                                 (PrimalHeuristicInter *)&simpleDiving,
                                 (BranchInter *)&branch,
-                                nullptr, //(RobustCutGenerator*)&capacityCut,
+                                nullptr,
                                 statisticD);
 
         computeMeanMaxMin();
-
-        /*        Eigen::MatrixXi matSol(instVrpTw.numVeic, instVrpTw.numClientes/2);
-                matSol.setZero();
-
-                int pos = 1;
-                int i   = 0;
-                int r   = 0;
-
-                for(int j=1; j < instVrpTw.numClientes; ++j)
-                {
-                    if(vetSol[VrpTW_DecompNS::getIndex(i, j, instVrpTw.numClientes)] >=
-           0.99)
-                    {
-                        matSol.coeffRef(r, pos) = j;
-                        r += 1;
-                    }
-
-                }
-
-                for(r=0; r < instVrpTw.numVeic; ++r)
-                {
-                    pos = 2;
-                    i = matSol(r, 1);
-
-                    while(i != 0)
-                    {
-                        for(int j=0; j < instVrpTw.numClientes; ++j)
-                        {
-                            if(vetSol[VrpTW_DecompNS::getIndex(i, j,
-           instVrpTw.numClientes)]
-           >= 0.99)
-                            {
-                                matSol.coeffRef(r, pos) = j;
-                                pos += 1;
-                                i = j;
-                                break;
-                            }
-                        }
-                    }
-
-                }
-
-                for(int k=0; k < vetSol.size(); ++k)
-                {
-                    if(vetSol[k] >= 0.99)
-                    {
-                        int i = k/instVrpTw.numClientes;
-                        int j = k%instVrpTw.numClientes;
-
-                        std::cout<<"("<<i<<" "<<j<<"), ";
-                    }
-                }
-
-                std::cout<<"\n\n"<<matSol<<"\n";*/
 
         statisticD.inst = fileName;
         statisticD.numNodes = instVrpTw.numClientes;
@@ -347,8 +197,6 @@ int main(int argc, const char **argv)
 
         writeToFile(statisticD, "result.csv", extraHead, extraCont);
 
-        // decompNode.columnGeneration(auxVectors);
-
         std::cout << "sizeof(Label): " << sizeof(Label) << "\n";
         std::cout << "vetNumSteps r0: " << vrpLabelingSubProb.labelingData.vetNumSteps[0] << "\n";
         std::cout << "start r0: " << vrpLabelingSubProb.labelingData.vetStepSize[0].start << "\n";
@@ -363,19 +211,7 @@ int main(int argc, const char **argv)
         if((bool)std::fetestexcept(FE_UNDERFLOW))
             std::cout << "Underflow flag after: " << (bool)std::fetestexcept(FE_UNDERFLOW)
                       << std::endl;
-
-        /*
-        std::cout<<"0 < -1("<<doubleLess(0, -1.0, FloatEp)<<")\n";
-        std::cout<<"-1 == 0("<<doubleEqual(0, -1.0, FloatEp)<<")\n";
-        std::cout<<"0 <= -1("<<doubleLessEqual(0, -1.0, FloatEp)<<")\n";
-        */
     }
-    /*    catch(char const* str)
-        {
-            std::cout<<"catch(char* ):\n";
-            std::printf("%s", str);
-            std::cout<<"\n\n";
-        }*/
     catch(GRBException &e)
     {
         std::cout << "GRBException:\n" << e.getMessage() << "\n";

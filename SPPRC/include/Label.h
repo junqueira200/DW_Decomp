@@ -46,7 +46,6 @@ enum TypeLabel
 struct Label
 {
   public:
-    //boost::array<int, NumMaxRoute>         vetRoute;
     std::bitset<NumMaxCust>                bitSetNg;
     std::array<FloatType, NumMaxResources> vetResources;
     std::bitset<MaxActiveCuts> 			   rank1State;
@@ -55,7 +54,6 @@ struct Label
     // Order of label's creation
     int posBucket = -1;
     // Position of the label from vetPtrLabel in Bucket class
-    //int tamRoute = 0;
     int posHeap = -1;
     int cust = -1;
     // Second dimension for MatBucket
@@ -80,22 +78,7 @@ class LabelCmp
     INLINE
     bool operator()(Label *l0, Label *l1) const
     {
-        // return doubleLess(l0->vetResources[0], l1->vetResources[0],
-        // std::numeric_limits<FloatType>::epsilon());
-        return (l0->index < l1->index); // && l0->vetResources[0] < l1->vetResources[0];
-                                        /*
-                                        return true;
-                                        else if(l0->vetResources[1] > l1->vetResources[1])
-                                            return false;
-                                        else
-                                            return l0->vetResources[0] < l1->vetResources[0];
-                                        */
-                                        /*
-                                        if(MinHeap)
-                                            return l0->HEAP_KEY < l1->HEAP_KEY;// && l0->vetResources[1] <
-                                        l1->vetResources[1];                                 else return l0->HEAP_KEY >
-                                        l1->HEAP_KEY;
-                                        */
+        return (l0->index < l1->index);
     }
 
     INLINE
@@ -152,7 +135,6 @@ struct Bucket
     std::string print(int numResorces);
     void        removeElement(int i);
     void        addElement(int pos, Label *labelPtr);
-    //        bool delLabel(Label *labelPtr);
 };
 
 class Step
@@ -267,7 +249,6 @@ class LabelingData
                                TypeLabel                  typeLabel);
 
     void setupGraphBucket();
-    //bool compareVetMatBucket(const ArrayResources &vetMaxResouces);
 
     INLINE
     void whiteLabelIndex(Label *label)
@@ -301,7 +282,6 @@ class LabelingData
     void resetRank1CutsData();
 };
 
-//bool        searchLabel(Label *label, Bucket &bucket);
 std::string printIndex(const Index &index);
 
 INLINE

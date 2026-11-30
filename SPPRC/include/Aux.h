@@ -56,7 +56,6 @@ std::ostream &operator<<(std::ostream &s, const TempSpVetPrint<T, option> &temp)
     return s;
 }
 
-// typedef Eigen::Matrix<int, -1, -1, Eigen::RowMajor> EigenMatrixRow;
 typedef Eigen::Matrix<int, -1, -1, Eigen::RowMajor>    EigenMatrixRowI;
 typedef Eigen::Matrix<double, -1, -1, Eigen::RowMajor> EigenMatrixRowD;
 
@@ -87,7 +86,6 @@ doubleGreater(float a, float b, float ep = std::numeric_limits<float>::epsilon()
 inline __attribute__((always_inline)) bool
 doubleEqual(double a, double b, double ep = std::numeric_limits<double>::epsilon())
 {
-    // return std::fabs(a-b) < ep;
     constexpr double normal_min = std::numeric_limits<double>::min();
 
     if(!std::isfinite(a) || !std::isfinite(b)) // a = ±∞, NaN or b = ±∞, NaN
@@ -105,7 +103,6 @@ doubleEqual(double a, double b, double ep = std::numeric_limits<double>::epsilon
 inline __attribute__((always_inline)) bool
 doubleEqual(float a, float b, double ep = std::numeric_limits<double>::epsilon())
 {
-    // return std::fabs(a-b) < ep;
     constexpr float normal_min = std::numeric_limits<float>::min();
 
     if(!std::isfinite(a) || !std::isfinite(b)) // a = ±∞, NaN or b = ±∞, NaN
@@ -125,7 +122,6 @@ doubleEqual(long double a,
             long double b,
             long double ep = std::numeric_limits<long double>::epsilon())
 {
-    // return std::fabs(a-b) < ep;
     constexpr float normal_min = std::numeric_limits<float>::min();
 
     if(!std::isfinite(a) || !std::isfinite(b)) // a = ±∞, NaN or b = ±∞, NaN

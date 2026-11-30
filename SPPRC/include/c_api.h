@@ -29,6 +29,12 @@ extern "C"
                         double* arcMinOut);
 
     void setVrpLabelingSubProb();
+    // Rank-1 cuts: number of most-cut customers added to every ng-set (0 = off).
+    void setNgHotCustomers(int k);
+    // Minimum number of pricing calls between two changes of the hot customers.
+    void setNgHotMinIters(int it);
+    // Current ng-set of node i (written to custsOut, NumMaxCust entries); returns its size.
+    int getNgSet(int i, int* custsOut);
     int getSizeVetRoutesOutput();
     int getMaxNumberOfRoutes();
 
