@@ -640,40 +640,56 @@ void VrpTW_DecompLabelingNS::VrpLabelingSubProb::
     }
 }
 
-/// Reduced-cost arc fixing. Exact forward labeling where a label is pruned only when
-/// rc(L) + completion bound >= gap (instead of >= 0). For each arc (i,j) it records the
-/// minimum of rc(L) + c̄(i,j) + matDp(j, Q - load(L) - d_j) over the labels L at i.
-/// Any route through (i,j) has reduced cost >= vetArcMinOut[i*n+j], so the arc can be
-/// removed if vetArcMinOut[i*n+j] > gap (decided by the caller).
+/// Reduced-cost arc fixing, Pecin et al. (2017), Algorithm 6: a full exact forward run and a
+/// full exact backward run (forward labeling on the transposed graph), both with the rank-1
+/// cuts of the last pricing call, then for every arc (u, v) the labels are concatenated:
+///     arcMin(u, v) = min over F at u, B at v of rc(F) + c̄(u, v) + rc(B) + rank-1 join penalty
+/// with the join rules of mergeBidirectional (load(F) + load(B) <= Q, disjoint ng memories,
+/// one more penalty per cut with an odd counter on both sides). Labels are pruned only when
+/// rc(L) + completion bound >= gap, so arcMin(u, v) is the exact minimum reduced cost of the
+/// (bidirectional ng-) routes through (u, v) when it is < gap, and InfFloatType otherwise.
+/// These routes include every elementary route, so removing an arc with arcMin > gap is
+/// valid (decided by the caller). Returns the minimum route reduced cost (forward run).
 double VrpTW_DecompLabelingNS::VrpLabelingSubProb::
     fixArcsColuna(const double *vetReducedCostInput, double gap, double *vetArcMinOut)
 {
-    const int n = instVrpTw->numClientes;          // nodes 0..n-1, dest = n
+    const int    n   = instVrpTw->numClientes;     // nodes 0..n-1, dest = n
+    const int    Q   = instVrpTw->capVeic;
+    const double inf = std::numeric_limits<double>::infinity();
 
     loadReducedCostsColuna(vetReducedCostInput);
 
-    // Rank-1 cuts are ignored here: labelingDataForward may still hold the cuts of the
-    // last pricing call, with other duals. Without the penalties every route reduced cost
-    // is a lower bound of the true one -> the fixing stays valid (only weaker).
-    // Restored on exit (also when an exception is thrown).
-    struct Rank1Off
-    {
-        LabelingAlgorithmNS::LabelingData &lData;
-        int saved;
-        explicit Rank1Off(LabelingAlgorithmNS::LabelingData &l) : lData(l), saved(l.sizeVetRank1Cut)
-        { lData.sizeVetRank1Cut = 0; }
-        ~Rank1Off() { lData.sizeVetRank1Cut = saved; }
-    } rank1Off(labelingDataForward);
+    // Rank-1 cuts: the ones loaded by the last setRank1Cuts call, which belong to the same
+    // duals as vetReducedCostInput (Coluna/model.jl loads both in the same pricing callback
+    // and fixes right after column generation). Copied to the backward data as in the
+    // exact pricing.
+    LabelingData &lF = labelingDataForward;
+    LabelingData &lB = labelingDataBackward;
+    lF.updateRank1CutsData();
+    for(int c = 0; c < lF.sizeVetRank1Cut; ++c)
+        lB.vetRank1Cut[c] = lF.vetRank1Cut[c];
+    lB.sizeVetRank1Cut = lF.sizeVetRank1Cut;
+    lB.updateRank1CutsData();
+    const int nCuts = lF.sizeVetRank1Cut;
 
+    // Completion bounds of both directions (pruning at the gap).
     int capacityGcd = 1;
     getDistLowerBound(vetMatResCostForward, n, vetVetResBound, matDpColuna, capacityGcd);
     matDpColunaValid = true;
     matDpColunaGcd   = capacityGcd;
 
-    static ArcFixingData fixing;
-    fixing.gap = (FloatType)gap;
-    fixing.matArcMin.setConstant(n + 1, n + 1, InfFloatType);
-    fixing.minRouteRc = InfFloatType;
+    updateVetMatResCostBackward();
+    int capacityGcdBackward = 1;
+    getDistLowerBound(vetMatResCostTransposed, n, vetVetResBound, matDpBackward,
+                      capacityGcdBackward);
+
+    static ArcFixingData fixingF, fixingB;
+    for(ArcFixingData *f : {&fixingF, &fixingB})
+    {
+        f->gap = (FloatType)gap;
+        f->matArcMin.setConstant(n + 1, n + 1, InfFloatType);   // filled, not used
+        f->minRouteRc = InfFloatType;
+    }
 
     static Eigen::VectorX<FloatType> vetRedCostFT(NumMaxSolSubProb);
     static int vetRoutesDummy[NumMaxSolSubProb * NumMaxRoute];   // nothing is written
@@ -681,31 +697,147 @@ double VrpTW_DecompLabelingNS::VrpLabelingSubProb::
     int        numSol = 0;
     FloatType  maxDist;
 
-    // Forward only: the per-arc minimum is recorded on forward extensions.
-    bidirectionalAlgorithm(2,
-                           n + 1,
-                           vetMatResCostForward,
-                           vetMatResCostBackward,
-                           vetVetResBound,
-                           n,
-                           ngSet,
-                           labelingDataForward,
-                           numSol,
+    // 1. Full forward run (no split load).
+    bidirectionalAlgorithm(2, n + 1, vetMatResCostForward, vetMatResCostBackward,
+                           vetVetResBound, n, ngSet, lF, numSol,
                            MaxInt,                  // no label limit per bucket
-                           true,
-                           maxDist,
-                           vetRedCostFT,
+                           true, maxDist, vetRedCostFT,
                            true,                    // exact: never stops early
-                           LabelingAlgorithmNS::AlgForward,
+                           LabelingAlgorithmNS::AlgForward, true, &matDpColuna, 1.0,
+                           vetRoutesDummy, sizeRoutesDummy, Q, capacityGcd,
+                           nullptr, &fixingF);
+
+    // 2. Full backward run: forward labeling on the transposed graph; keeps the forward
+    //    labels alive (resetLabelPool = false).
+    sizeRoutesDummy = 0;
+    bidirectionalAlgorithm(2, n + 1, vetMatResCostTransposed, vetMatResCostTransposed,
+                           vetVetResBound, n, ngSet, lB, numSol,
+                           MaxInt, true, maxDist, vetRedCostFT, true,
+                           LabelingAlgorithmNS::AlgForward, true, &matDpBackward, 1.0,
+                           vetRoutesDummy, sizeRoutesDummy, Q, capacityGcdBackward,
+                           nullptr, &fixingB,
                            true,
-                           &matDpColuna,
-                           1.0,
-                           vetRoutesDummy,
-                           sizeRoutesDummy,
-                           instVrpTw->capVeic,
-                           capacityGcd,
-                           nullptr,
-                           &fixing);
+                           false);                  // keep the forward labels
+
+    // 3. Labels of each customer, sorted by reduced cost.
+    struct LabelRc
+    {
+        double       rc;
+        int          load;
+        const Label *label;
+    };
+    static std::vector<std::vector<LabelRc>> vetF, vetB;
+    vetF.resize(n);
+    vetB.resize(n);
+    const int numI = lF.vetNumSteps(0);
+    const int numJ = lF.vetNumSteps(1);
+
+    auto collect = [&](LabelingData &lData, int v, std::vector<LabelRc> &list)
+    {
+        list.clear();
+        for(int i = 0; i < numI; ++i)
+            for(int j = 0; j < numJ; ++j)
+                for(const Bucket *bucket : {&lData.vetMatBucketForward[v].mat(i, j),
+                                            &lData.vetMatBucketForwardClosed[v].mat(i, j)})
+                    for(int t = 0; t < bucket->sizeVetPtrLabel; ++t)
+                    {
+                        const Label *label = bucket->vetPtrLabel[t];
+                        if(!label || !label->active)
+                            continue;
+                        const int load = (int)std::lround(label->vetResources[1]);
+                        if(load > Q)
+                            continue;
+                        list.push_back({(double)label->vetResources[0], load, label});
+                    }
+        std::sort(list.begin(), list.end(),
+                  [](const LabelRc &a, const LabelRc &b) { return a.rc < b.rc; });
+    };
+
+    for(int v = 1; v < n; ++v)
+    {
+        collect(lF, v, vetF[v]);
+        collect(lB, v, vetB[v]);
+    }
+
+    // minB[v] = best backward reduced cost at v (any load): early break of the F loop.
+    static std::vector<double> minB;
+    minB.assign(n, inf);
+    for(int v = 1; v < n; ++v)
+        if(!vetB[v].empty())
+            minB[v] = vetB[v].front().rc;
+
+    // 4. Concatenation. Only values < gap matter (the caller removes arc a if
+    //    arcMin(a) > gap): every search starts with gap as its bound.
+    static EigenMatrixRowD arcMin;
+    arcMin.setConstant(n + 1, n + 1, inf);
+    const double limit = gap;
+
+    // Depot arcs: (0, v) is the first arc of a route -> only the backward label at v;
+    // (u, dest) the last one -> only the forward label at u.
+    for(int v = 1; v < n; ++v)
+    {
+        const double c0 = vetMatResCostForward(0, v, 0);
+        if(c0 != InfFloatType && !vetB[v].empty() && c0 + vetB[v].front().rc < limit)
+            arcMin(0, v) = c0 + vetB[v].front().rc;
+
+        const double cEnd = vetMatResCostForward(v, n, 0);
+        if(cEnd != InfFloatType && !vetF[v].empty() && vetF[v].front().rc + cEnd < limit)
+            arcMin(v, n) = vetF[v].front().rc + cEnd;
+    }
+
+    // Customer arcs (u, v).
+    for(int u = 1; u < n; ++u)
+    {
+        for(int v = 1; v < n; ++v)
+        {
+            if(v == u)
+                continue;
+            const double c = vetMatResCostForward(u, v, 0);
+            if(c == InfFloatType || vetB[v].empty())
+                continue;
+
+            double best = limit;
+            for(const LabelRc &f : vetF[u])
+            {
+                const double base = f.rc + c;
+                if(base + minB[v] >= best)
+                    break;                          // F sorted by reduced cost
+                const int R = Q - f.load;
+
+                for(const LabelRc &b : vetB[v])
+                {
+                    double rc = base + b.rc;
+                    if(rc >= best)
+                        break;                      // B sorted by reduced cost
+                    if(b.load > R)
+                        continue;
+
+                    auto common = f.label->bitSetNg & b.label->bitSetNg;
+                    common.reset(0);
+                    common.reset(n);
+                    if(common.any())
+                        continue;
+
+                    if(nCuts > 0)
+                    {
+                        const auto both = f.label->rank1State & b.label->rank1State;
+                        if(both.any())
+                        {
+                            for(int k = 0; k < nCuts; ++k)
+                                if(both[k])
+                                    rc += lF.vetRank1Cut[k].penalty;
+                            if(rc >= best)
+                                continue;
+                        }
+                    }
+                    best = rc;
+                }
+            }
+
+            if(best < limit)
+                arcMin(u, v) = best;
+        }
+    }
 
     // Back to Coluna's indexing: arc (i, dest) is (i, 0).
     for(int i = 0; i < n; ++i)
@@ -714,14 +846,14 @@ double VrpTW_DecompLabelingNS::VrpLabelingSubProb::
         {
             const int jj = (j == 0) ? n : j;
             vetArcMinOut[getIndex(i, j, n)] =
-                (i == j) ? InfDouble : (double)fixing.matArcMin(i, jj);
+                (i == j || (i == 0 && j == 0)) ? InfDouble : (double)arcMin(i, jj);
         }
     }
 
     fflush(stdout);
     std::cout.flush();
 
-    return (double)fixing.minRouteRc;
+    return (double)fixingF.minRouteRc;
 }
 
 int VrpTW_DecompLabelingNS::VrpLabelingSubProb::

@@ -24,6 +24,11 @@
 #include "LoadingChecker.h"
 #include "ProblemParameters.h"
 #include "ortools/base/version.h"
+#include "absl/status/statusor.h"
+#include "ortools/math_opt/cpp/math_opt.h"
+#include "ortools/third_party_solvers/gurobi_environment.h"
+#include "Model2MILP.h"
+#include <dlfcn.h>
 
 using namespace InstanceNS;
 using namespace ConstrutivoBinNS;
@@ -138,12 +143,54 @@ void testMLIFO()
 
 int main(int argc, const char *argv[])
 {
+    // TODO change to GUROBI_HOME. Check if is linux or macos
+    constexpr char kGurobiLib[] =
+        "/Library/gurobi1203/macos_universal2/lib/libgurobi120.dylib";
+
+    // Keep Gurobi loaded: or-tools 9.15 (Homebrew, macOS) closes the library after
+    // LoadGurobiDynamicLibrary, leaving dangling function pointers -> segmentation fault at the
+    // first Gurobi call. This handle is never closed.
+    static void *gurobiHandle = dlopen(kGurobiLib, RTLD_NOW | RTLD_GLOBAL);
+    if(!gurobiHandle)
+        std::printf("dlopen(%s) failed: %s\n", kGurobiLib, dlerror());
+
+    absl::Status st = operations_research::LoadGurobiDynamicLibrary({kGurobiLib});
+    if(!st.ok())
+    {
+        std::printf("Cant load gurobi!\n");
+        return -1;
+    }
+    else
+        std::print("Gurobi loaded in or-tools!\n");
+
+    // License check: the MILP (Model2MILP) only uses Gurobi if an environment starts.
+    {
+        int major = 0, minor = 0, technical = 0;
+        operations_research::GRBversion(&major, &minor, &technical);
+        GRBenv *env = nullptr;
+        int error = operations_research::GRBemptyenv(&env);
+        if(error == 0)
+            error = operations_research::GRBstartenv(env);
+        if(error == 0)
+        {
+            Model2MILP_NS::GurobiAvailable = true;
+            std::printf("Gurobi %d.%d.%d: license OK\n", major, minor, technical);
+        }
+        else
+            std::printf("Gurobi %d.%d.%d: cannot start an environment (error %d: %s); the MILP "
+                        "will not run with Gurobi\n", major, minor, technical, error,
+                        env ? operations_research::GRBgeterrormsg(env) : "no license?");
+        if(env)
+            operations_research::GRBfreeenv(env);
+    }
 
     vetPackinErros.setAll(0);
 
     std::cout << "OR-Tools version: "
               //<< operations_research::OrToolsMajorVersion()
               << operations_research::OrToolsVersionString() << std::endl;
+
+
 
     // std::cout<<"main\n";
     // Item item(1, 2, 3, 1);

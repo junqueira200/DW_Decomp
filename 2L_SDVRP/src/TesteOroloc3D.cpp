@@ -13,6 +13,7 @@
 #include "SCIP.h"
 #include "Solucao.h"
 #include "c_api.h"
+#include "Model2MILP.h"
 #include <fstream>
 #include <omp.h>
 
@@ -565,8 +566,15 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
 
     Solucao solCpSat(instanciaG);
 
+    // --modelType 3: CP-SAT model 1 (feasible at every stop, no movement), then the loading is
+    // fixed in the MILP of model 2 (Model2MILP, MathOpt + Gurobi) to check if it is feasible.
+    const bool milpCheck = input.modelType == 3;
+    if(milpCheck)
+        input.modelType = 1;
+
     for(int veic = 0; veic < sol.vetBin.size(); ++veic)
     {
+
         if(input.truck >= 0 && veic != input.truck)
             continue;
 
@@ -845,6 +853,7 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
                 // stop, items can move between stops, minimize the movement)
                 LoadingStatus  status;
                 MultDropResult multDrop;
+                Model2MILP_NS::MILPResult milpRes;
                 if(input.modelType == 2)
                 {
                     multDrop = solveMultDrop(inputParam.ContainerLoading.CPSolver, container,
@@ -855,9 +864,29 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
                 }
                 else
                 {
+                    const std::vector<Cuboid> cuboidsPos1 = vetCuboids;   // CP changes pos
                     status = loadingChecker.ConstraintProgrammingSolver(
                         type, container, stopIds, vetCuboids, input.cpSatTime, vetArray,
                         int_fk, int_fFA, int_fRA, int_fTA, vetSumAreasLeft);
+
+                    if(milpCheck && status == LoadingStatus::FeasOpt)
+                    {
+                        Model2MILP_NS::Model2MILP milp(container, cuboidsPos1,
+                                                      input.minSupportArea,
+                                                      input.minLeftSupportArea);
+                        // MILP_SOLVER=scip: SCIP instead of Gurobi (e.g. without a license)
+                        if(const char *sv = std::getenv("MILP_SOLVER"); sv && std::string(sv) == "scip")
+                            milp.SetSolver(operations_research::math_opt::SolverType::kGscip);
+                        milpRes = milp.CheckLoading(vetArray, input.cpSatTime,
+                                                    inputParam.ContainerLoading.CPSolver.Threads,
+                                                    false);
+                        std::printf("MILP check of the model-1 loading (%d stops): %s, "
+                                    "objective %.1f, time %.2f s\n",
+                                    milp.GetNumStops(), milpRes.status.c_str(),
+                                    milpRes.objective, milpRes.time);
+                    }
+                    else if(milpCheck)
+                        std::printf("MILP check skipped: model 1 has no loading\n");
                 }
 
                 // std::printf("END CP\n");
@@ -1044,6 +1073,12 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
                                           multDrop.bound, multDrop.objective);
                 else if(input.modelType == 2 && status == LoadingStatus::Unknown)
                     output += std::format("-; {:.0f}; -; ", multDrop.bound);
+                // modelType 3: MILP check of the model-1 loading (objective; bound; status)
+                else if(milpCheck && milpRes.feasible)
+                    output += std::format("{:.0f}; {:.0f}; {}; ", milpRes.objective,
+                                          milpRes.bound, milpRes.status);
+                else if(milpCheck && !milpRes.status.empty())
+                    output += std::format("-; -; {}; ", milpRes.status);
                 else
                     output += "-; -; -; ";
                 if(input.modelType == 2 && !RunIrace)
@@ -1130,6 +1165,8 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
         writeToFile(buf, input.outputIrace);
     }
 
+    if(milpCheck)
+        input.modelType = 3;
 }
 
 void TesteOroloc3D_NS::readSolOroloc3D_2(SolucaoNS::Solucao &sol)

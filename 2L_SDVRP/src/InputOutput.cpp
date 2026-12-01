@@ -83,7 +83,8 @@ void ParseInputNS::parseInput(int argc, const char *argv[])
                 cxxopts::value<double>(input.balancedLoadingD))(
                 "modelType",
                 "0 to valid only in the beginning; 1 to valid at every stop,"
-                " 2 to valid at every stop with change in positions",
+                " 2 to valid at every stop with change in positions;"
+                " 3 model 1, checked with the MILP of model 2 (Gurobi)",
                 cxxopts::value<int>(input.modelType))(
                 "strOutputFolder",
                 "",

@@ -87,6 +87,7 @@ target_sources(${PROJECT_NAME}
         src/GA.cpp
         src/StopData.cpp
         src/OPP_CP_3D2.cpp
+        src/Model2MILP.cpp
 )
 
 
@@ -170,6 +171,7 @@ set(public_headers
     include/GA.h
     include/StopData.h
     include/OPP_CP_3D.h
+    include/Model2MILP.h
 )
 
 # where to find our CMake modules

@@ -36,7 +36,7 @@ end
 # is checked here instead, in the tree's stopping test, which runs before each node is
 # taken: the search stops cleanly between nodes (it may exceed the limit by one node,
 # including its strong branching). The global dual bound is still valid.
-const TimeLimitSec = 4.0*60.0
+const TimeLimitSec = 14.0*60.0
 const tStartOptimize = Ref(0.0)
 
 # Redefines Coluna's stopping test of the branch-and-bound
@@ -376,28 +376,40 @@ function capacityCutCallback(cbdata, model, x, inst)
     return
 end
 
-# Reduced-cost arc fixing with the duals of the last pricing call (vetReducedCosts).
-# For a solution that uses arc a:
+# Reduced-cost arc fixing with the duals of the last pricing call (vetReducedCosts and the
+# rank-1 cuts loaded with them). For a solution that uses arc a:
 #   cost >= zLP + arcMin(a) + (K-1)*min(0, r*),   r* = min route reduced cost
-# so arc a is removed (in the node's subtree) if arcMin(a) > UB - zLP + (K-1)*FixRcTol.
-# zLP = LP value of the current node. Returns the number of arcs removed.
+# (vehicle, capacity-cut, rank-1 and branching duals only add non-negative slack terms),
+# so arc a is removed (in the node's subtree) if arcMin(a) > UB - zLP - (K-1)*min(0, r*).
+# The C++ run prunes the labels at the gap it receives, so the gap must not grow after the
+# run: first run with r* = -FixRcTol; if the run finds r* < -FixRcTol, run again with the
+# larger gap. zLP = LP value of the current node. Returns the number of arcs removed.
+const nFixReruns = Ref(0)
+
 function fixArcs(zLP, inst)
     UB = ubArcFixing[]
     isfinite(UB) || return 0
     n = inst.n
     K = inst.numberOfVehicles
 
-    gap = UB - zLP + (K - 1) * FixRcTol + 1e-6
+    fixGap(r) = UB - zLP - (K - 1) * min(0.0, r) + 1e-6
+    runFix(gap) = ccall((:fixArcsSpprc, LIB), Cdouble, (Ptr{Cdouble}, Cdouble, Ptr{Cdouble}),
+                        vetReducedCosts, gap, vetArcMin)
 
-    t = @elapsed minRouteRc = ccall((:fixArcsSpprc, LIB), Cdouble,
-                                    (Ptr{Cdouble}, Cdouble, Ptr{Cdouble}),
-                                    vetReducedCosts, gap, vetArcMin)
-    tFixing[] += t
-
-    # vetReducedCosts must be the converged (non-smoothed) duals of this master LP.
+    gap = fixGap(-FixRcTol)
+    t = @elapsed minRouteRc = runFix(gap)
     if minRouteRc < -FixRcTol
-        printInfo && println("arc fixing skipped: min route rc = ", minRouteRc, " (duals not converged)")
-        return 0
+        # Duals not converged (or rank-1 cuts not loaded): larger gap, run again.
+        gap = fixGap(minRouteRc)
+        t += @elapsed minRouteRc2 = runFix(gap)
+        nFixReruns[] += 1
+        tFixing[] += t
+        if minRouteRc2 < minRouteRc - 1e-6       # cannot happen (same duals, exact runs)
+            printInfo && println("arc fixing skipped: min route rc ", minRouteRc2, " < ", minRouteRc)
+            return 0
+        end
+    else
+        tFixing[] += t
     end
 
     newly = 0

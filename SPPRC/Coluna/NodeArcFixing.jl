@@ -83,7 +83,8 @@ function nodeArcFixing!(conquer_output)
 end
 
 nodeArcFixingReset!() = (nNodeFixCalls[] = 0; nNodeFixRemoved[] = 0; maxNodeRemoved[] = 0;
-                         nNodeFixSkipped[] = 0; lastFixZLP[] = -Inf; nothing)
+                         nNodeFixSkipped[] = 0; lastFixZLP[] = -Inf; nFixReruns[] = 0; nothing)
 nodeArcFixingPrint() = println("Node arc fixing: ", nNodeFixCalls[], " calls (", nNodeFixSkipped[],
     " skipped), ",
-    nNodeFixRemoved[], " arcs removed in total, at most ", maxNodeRemoved[], " at a node")
+    nNodeFixRemoved[], " arcs removed in total, at most ", maxNodeRemoved[], " at a node, ",
+    nFixReruns[], " reruns (min route rc < 0)")

@@ -69,6 +69,8 @@ LoadingStatus ContainerLoadingCP_MultDrop::Solve()
 
     operations_research::sat::SatParameters parameters;
     SetParameters(parameters);
+    parameters.set_linearization_level(2);
+    parameters.set_lb_relax_num_workers_threshold(2);
 
     operations_research::sat::Model model = operations_research::sat::Model();
     model.Add(operations_research::sat::NewSatParameters(parameters));

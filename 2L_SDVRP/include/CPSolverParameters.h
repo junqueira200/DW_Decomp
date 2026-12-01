@@ -6,9 +6,9 @@ namespace Algorithms
 {
 struct CPSolverParams
 {
-    int  Threads = 1;
+    int  Threads = 4;
     int  Seed = 0;
-    bool LogFlag = false;
+    bool LogFlag = true;
     bool Presolve = true;
 
     bool EnableCumulativeDimensions = false;
