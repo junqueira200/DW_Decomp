@@ -18,9 +18,12 @@
 #include "Constants.h"
 #include "InputOutput.h"
 
+#include "ortools/math_opt/io/lp_converter.h"
+
 #include <cmath>
 #include <cstdio>
 #include <format>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -649,6 +652,94 @@ MILPResult Model2MILP::Run(double timeLimit, int threads, bool log)
         }
     }
     return res;
+}
+
+bool Model2MILP::ExportModel(const std::string &fileName) const
+{
+    const math_opt::ModelProto proto = mModel.ExportModel();
+    if(!fileName.ends_with(".lp"))
+    {
+        std::printf("Model2MILP: only .lp export (MPS has no indicator/quadratic constraints "
+                    "in MathOpt): %s\n", fileName.c_str());
+        return false;
+    }
+
+    // MathOpt's LP writer has no quadratic constraints: write the model without them, then add
+    // them in Gurobi's LP syntax ("name: +1 u + [ -1 x * y ] <= 0") before "Bounds".
+    math_opt::ModelProto noQuad = proto;
+    noQuad.clear_quadratic_constraints();
+    absl::StatusOr<std::string> text = math_opt::ModelProtoToLp(noQuad);
+    if(!text.ok())
+    {
+        std::cout << "Model2MILP: cannot export " << fileName << ": " << text.status() << "\n";
+        return false;
+    }
+
+    // Variable id -> name
+    std::map<int64_t, std::string> varName;
+    for(int k = 0; k < proto.variables().ids_size(); ++k)
+        varName[proto.variables().ids(k)] = proto.variables().names(k);
+
+    std::string quad;
+    for(const auto &[id, qc] : proto.quadratic_constraints())
+    {
+        std::string line = std::format(" {}:", qc.name().empty() ? std::format("qc{}", id) : qc.name());
+        for(int k = 0; k < qc.linear_terms().ids_size(); ++k)
+            line += std::format(" {:+.17g} {}", qc.linear_terms().values(k), varName.at(qc.linear_terms().ids(k)));
+        line += " + [";
+        const auto &qt = qc.quadratic_terms();
+        for(int k = 0; k < qt.row_ids_size(); ++k)
+        {
+            const std::string &a = varName.at(qt.row_ids(k));
+            const std::string &b = varName.at(qt.column_ids(k));
+            line += qt.row_ids(k) == qt.column_ids(k)
+                        ? std::format(" {:+.17g} {} ^ 2", qt.coefficients(k), a)
+                        : std::format(" {:+.17g} {} * {}", qt.coefficients(k), a, b);
+        }
+        line += " ]";
+        const double lb = qc.lower_bound(), ub = qc.upper_bound();
+        if(std::isfinite(ub))
+            quad += line + std::format(" <= {:.17g}\n", ub);
+        if(std::isfinite(lb))
+            quad += line.substr(0, line.find(':')) + "_lb" + line.substr(line.find(':')) +
+                    std::format(" >= {:.17g}\n", lb);
+    }
+
+    // Unnamed constraints are written as "_", "__1", ... (linear and indicator constraints
+    // separately: duplicated names) -> unique names r0, r1, ...
+    std::istringstream in(*text);
+    std::ostringstream out;
+    std::string        line;
+    bool               inRows = false;
+    int                unnamed = 0;
+    while(std::getline(in, line))
+    {
+        if(line.starts_with("Subject to"))
+            inRows = true;
+        else if(line.starts_with("Bounds"))
+        {
+            out << quad;
+            inRows = false;
+        }
+        else if(inRows && line.starts_with(" _"))
+        {
+            const size_t colon = line.find(':');
+            if(colon != std::string::npos)
+                line = std::format(" r{}", unnamed++) + line.substr(colon);
+        }
+        out << line << "\n";
+    }
+
+    std::ofstream file(fileName);
+    if(!file)
+    {
+        std::printf("Model2MILP: cannot open %s\n", fileName.c_str());
+        return false;
+    }
+    file << out.str();
+    std::printf("Model2MILP: model written to %s (%d quadratic constraints)\n", fileName.c_str(),
+                (int)proto.quadratic_constraints_size());
+    return true;
 }
 
 MILPResult Model2MILP::Solve(double timeLimit, int threads, bool log)

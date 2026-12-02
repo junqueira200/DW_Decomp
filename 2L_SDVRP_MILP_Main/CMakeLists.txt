@@ -73,4 +73,16 @@ target_link_libraries(${PROJECT_NAME} PRIVATE ortools::ortools)
 target_link_libraries(${PROJECT_NAME} PRIVATE Boost::boost)
 
 target_link_libraries(${PROJECT_NAME} PRIVATE 2L_SDVRP)
+
+# Gurobi used by MathOpt (Model2MILP). or-tools 9.15 cannot load Gurobi >= 13 directly (it
+# requires GRBcopyparams, removed in Gurobi 13): gurobi_ortools_shim links to GUROBI_LIB and adds
+# that function; main.cpp loads the shim (GUROBI_SHIM_LIB).
+set(GUROBI_LIB "/Library/gurobi1400/macos_universal2/lib/libgurobi140.dylib"
+    CACHE FILEPATH "Gurobi C library loaded by or-tools (through gurobi_ortools_shim)")
+enable_language(C)
+add_library(gurobi_ortools_shim SHARED src/gurobi_ortools_shim.c)
+target_link_libraries(gurobi_ortools_shim PRIVATE "${GUROBI_LIB}")
+add_dependencies(${PROJECT_NAME} gurobi_ortools_shim)
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    GUROBI_SHIM_LIB="$<TARGET_FILE:gurobi_ortools_shim>")
 #target_link_libraries(${PROJECT_NAME} PRIVATE CPLEX::CPLEX)

@@ -62,6 +62,10 @@ class Model2MILP
 
     [[nodiscard]] int GetNumStops() const { return numStops; }
 
+    // Writes the model to fileName (".lp", Gurobi LP format: indicator constraints
+    // "b = 1 -> ...", quadratic constraints "[ x * y ]"). Returns false (and prints why) on error.
+    bool ExportModel(const std::string &fileName) const;
+
     // Default Gurobi; kGscip (SCIP) also supports indicator and non-convex quadratic constraints.
     void SetSolver(math_opt::SolverType solver) { mSolver = solver; }
 

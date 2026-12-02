@@ -144,8 +144,13 @@ void testMLIFO()
 int main(int argc, const char *argv[])
 {
     // TODO change to GUROBI_HOME. Check if is linux or macos
+#ifdef GUROBI_SHIM_LIB
+    // Gurobi >= 13 through gurobi_ortools_shim (see 2L_SDVRP_MILP_Main/CMakeLists.txt)
+    constexpr char kGurobiLib[] = GUROBI_SHIM_LIB;
+#else
     constexpr char kGurobiLib[] =
         "/Library/gurobi1203/macos_universal2/lib/libgurobi120.dylib";
+#endif
 
     // Keep Gurobi loaded: or-tools 9.15 (Homebrew, macOS) closes the library after
     // LoadGurobiDynamicLibrary, leaving dangling function pointers -> segmentation fault at the

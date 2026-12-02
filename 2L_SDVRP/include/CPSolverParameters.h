@@ -8,7 +8,7 @@ struct CPSolverParams
 {
     int  Threads = 4;
     int  Seed = 0;
-    bool LogFlag = true;
+    bool LogFlag = false;
     bool Presolve = true;
 
     bool EnableCumulativeDimensions = false;

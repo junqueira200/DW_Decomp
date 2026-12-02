@@ -84,7 +84,7 @@ void ParseInputNS::parseInput(int argc, const char *argv[])
                 "modelType",
                 "0 to valid only in the beginning; 1 to valid at every stop,"
                 " 2 to valid at every stop with change in positions;"
-                " 3 model 1, checked with the MILP of model 2 (Gurobi)",
+                " 3 model 2 as a MILP (MathOpt + Gurobi)",
                 cxxopts::value<int>(input.modelType))(
                 "strOutputFolder",
                 "",
