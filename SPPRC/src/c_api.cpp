@@ -195,9 +195,11 @@ int getMaxNumberOfRoutes()
     return NumMaxSolSubProb;
 }
 
-extern "C"
-int setRank1Cuts(int numCuts, const int* custs, const double* duals, const int* ids,
-                 const int* memStart, const int* memCusts)
+// Loads the cuts with sigma < 0. arcMemory = false: memory c = memData[memStart[c] ..
+// memStart[c+1]-1] (customers); true: memory c = the arcs (memData[2p], memData[2p+1]) for
+// p in memStart[c] .. memStart[c+1]-1.
+static int loadRank1Cuts(int numCuts, const int* custs, const double* duals, const int* ids,
+                         const int* memStart, const int* memData, bool arcMemory)
 {
     LabelingData& ld = vrpLabelingSubProb->labelingDataForward;
     const int n = instanceVrptw.numClientes;
@@ -222,16 +224,34 @@ int setRank1Cuts(int numCuts, const int* custs, const double* duals, const int* 
 
         Rank1Cut& r = ld.vetRank1Cut[k];
         r.S.reset();
-        r.memory.reset();                       // limited memory (vertices)
+        r.memory.reset();
+        r.memArcs.clear();
+        r.arcMemory = arcMemory;
         for(int p = memStart[c]; p < memStart[c + 1]; ++p)
         {
-            const int v = memCusts[p];
-            if(v <= 0 || v >= n)
+            if(arcMemory)
             {
-                std::printf("setRank1Cuts: memory customer %d out of range (n = %d)\n", v, n);
-                PRINT_THROW();
+                const int i = memData[2 * p], j = memData[2 * p + 1];
+                if(i < 0 || i >= n || j < 0 || j >= n || i == j)
+                {
+                    std::printf("setRank1CutsArc: memory arc (%d, %d) out of range (n = %d)\n",
+                                i, j, n);
+                    PRINT_THROW();
+                }
+                // Arcs from/to the depot never matter (the counters are 0 there).
+                if(i != 0 && j != 0)
+                    r.memArcs.emplace_back(i, j);
             }
-            r.memory.set(v);
+            else
+            {
+                const int v = memData[p];
+                if(v <= 0 || v >= n)
+                {
+                    std::printf("setRank1Cuts: memory customer %d out of range (n = %d)\n", v, n);
+                    PRINT_THROW();
+                }
+                r.memory.set(v);
+            }
         }
         for(int i = 0; i < 3; ++i)
         {
@@ -243,7 +263,8 @@ int setRank1Cuts(int numCuts, const int* custs, const double* duals, const int* 
             }
             r.vetS[i] = cust;
             r.S.set(cust);
-            r.memory.set(cust);                 // S ⊆ memory
+            if(!arcMemory)
+                r.memory.set(cust);             // S ⊆ memory
         }
         r.sizeVetS = 3;
         r.penalty  = pen;
@@ -254,6 +275,20 @@ int setRank1Cuts(int numCuts, const int* custs, const double* duals, const int* 
     ld.sizeVetRank1Cut = k;                     // updateRank1CutsData() runs in the pricing
     updateNgHotCustomers(ld, n);
     return k;
+}
+
+extern "C"
+int setRank1Cuts(int numCuts, const int* custs, const double* duals, const int* ids,
+                 const int* memStart, const int* memCusts)
+{
+    return loadRank1Cuts(numCuts, custs, duals, ids, memStart, memCusts, false);
+}
+
+extern "C"
+int setRank1CutsArc(int numCuts, const int* custs, const double* duals, const int* ids,
+                    const int* memStart, const int* memArcs)
+{
+    return loadRank1Cuts(numCuts, custs, duals, ids, memStart, memArcs, true);
 }
 
 extern "C"

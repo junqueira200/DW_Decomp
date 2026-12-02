@@ -11,6 +11,11 @@
 // Overlap lengths xo, yo, zo <= min(end_i - start_j, end_j - start_i, size_i, size_j) and
 // overlap areas a <= xo * yo (non-convex quadratic). The areas are only used as "supported
 // area >= limit", so upper bounds are exact.
+// linearProducts: a <= xo * yo is linear. The coordinates are integers, so the true overlap
+// is an integer; one of the two lengths (the one with fewer bits) is made integer through
+// its binary expansion yo = sum_k 2^k beta_k (the largest feasible value is still the true
+// overlap) and xo * yo = sum_k 2^k (xo * beta_k) with w_k <= xo, w_k <= max(xo) * beta_k
+// (only upper bounds are needed). Pure MILP: no NonConvex.
 
 #include "Model2MILP.h"
 
@@ -20,6 +25,7 @@
 
 #include "ortools/math_opt/io/lp_converter.h"
 
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <format>
@@ -44,14 +50,34 @@ const std::vector<Orientation> Orientations = {NoRotation, RotationZ};
 
 // Overlap length variables of the unordered pair (i, j) at stop s in dimension d, created once.
 std::map<std::tuple<int, int, int, int>, Variable> *overlapCache = nullptr;
+// Binary expansion (bits, 2^k weights) of an overlap length variable, created once.
+std::map<int64_t, std::vector<Variable>> *bitsCache = nullptr;
+
+const std::vector<Variable> &BinaryExpansion(math_opt::Model &model, Variable ov)
+{
+    if(auto it = bitsCache->find(ov.id()); it != bitsCache->end())
+        return it->second;
+    const int maxSize = (int)std::lround(ov.upper_bound());
+    const int numBits = std::max(1, (int)std::bit_width((unsigned)maxSize));
+    std::vector<Variable> bits;
+    LinearExpression      sum;
+    for(int k = 0; k < numBits; ++k)
+    {
+        bits.push_back(model.AddBinaryVariable(std::format("{}_b{}", ov.name(), k)));
+        sum += (double)(1 << k) * bits.back();
+    }
+    model.AddLinearConstraint(ov == sum, std::string(ov.name()) + "_bin");
+    return bitsCache->emplace(ov.id(), std::move(bits)).first->second;
+}
 } // namespace
 
 Model2MILP::Model2MILP(const Container           &container,
                        const std::vector<Cuboid> &items,
                        double                     supportArea,
-                       double                     supportAreaLeft)
+                       double                     supportAreaLeft,
+                       bool                       linearProducts)
     : mContainer(container), mItems(items), mSupportArea(supportArea),
-      mSupportAreaLeft(supportAreaLeft)
+      mSupportAreaLeft(supportAreaLeft), mLinearProducts(linearProducts)
 {
     n = mItems.size();
     for(auto &item : mItems)
@@ -72,7 +98,9 @@ Model2MILP::Model2MILP(const Container           &container,
 void Model2MILP::BuildModel()
 {
     std::map<std::tuple<int, int, int, int>, Variable> cache;
+    std::map<int64_t, std::vector<Variable>>           bits;
     overlapCache = &cache;
+    bitsCache    = &bits;
 
     CreateVariables();
     CreateNoOverlap();
@@ -90,6 +118,7 @@ void Model2MILP::BuildModel()
 
     AddObjective();
     overlapCache = nullptr;
+    bitsCache    = nullptr;
 }
 
 Variable Model2MILP::Rel(int s, int i, int j, int dir) const
@@ -253,6 +282,30 @@ int MaxSize(const Cuboid &item, int d)
 }
 } // namespace
 
+/// u <= a * b. Quadratic (non-convex), or linear: b' = the length with fewer bits, made
+/// integer by its binary expansion, u <= sum_k 2^k w_k, w_k <= a', w_k <= max(a') * beta_k.
+void Model2MILP::AddAreaUpper(Variable u, Variable a, Variable b, const std::string &name)
+{
+    if(!mLinearProducts)
+    {
+        mModel.AddQuadraticConstraint(u - a * b <= 0, name);
+        return;
+    }
+    if(a.upper_bound() < b.upper_bound())
+        std::swap(a, b);                      // expand b (smaller range: fewer bits)
+    const std::vector<Variable> &bits = BinaryExpansion(mModel, b);
+    const double                 aMax = a.upper_bound();
+    LinearExpression             prod;
+    for(size_t k = 0; k < bits.size(); ++k)
+    {
+        Variable w = mModel.AddContinuousVariable(0, aMax, std::format("{}_w{}", name, k));
+        mModel.AddLinearConstraint(w <= a);
+        mModel.AddLinearConstraint(w <= aMax * bits[k]);
+        prod += (double)(1 << k) * w;
+    }
+    mModel.AddLinearConstraint(u <= prod, name);
+}
+
 /// Support: sup[i][j] = 1 <=> item i is on top of item j (adjacent in z and overlap in xy).
 /// Fragility: a non-fragile item cannot be on a fragile one. Supported area of i >= limit if
 /// i is not on the floor.
@@ -356,7 +409,7 @@ void Model2MILP::CreateSupport()
 
                 // usable <= overlap area (xo * yo), usable = 0 if j does not support i
                 Variable u = mModel.AddContinuousVariable(0, minArea, std::format("uXY_{}_{}_{}", s, i, j));
-                mModel.AddQuadraticConstraint(u - xo * yo <= 0, std::format("areaXY_{}_{}_{}", s, i, j));
+                AddAreaUpper(u, xo, yo, std::format("areaXY_{}_{}_{}", s, i, j));
                 mModel.AddLinearConstraint(u <= minArea * *mSupport[s][(size_t)i * n + j]);
                 supported += u;
             }
@@ -538,7 +591,7 @@ void Model2MILP::CreateCompactness()
                                              Rel(s, a, b, RightY), Rel(s, a, b, LeftY));
 
                 Variable u = mModel.AddContinuousVariable(0, maxZ * maxY, "uYZ" + sfxJ);
-                mModel.AddQuadraticConstraint(u - zo * yo <= 0, "areaYZ" + sfxJ);
+                AddAreaUpper(u, zo, yo, "areaYZ" + sfxJ);
                 mModel.AddLinearConstraint(u <= maxZ * maxY * lyz);
                 leftArea += u;
             }
@@ -612,7 +665,8 @@ MILPResult Model2MILP::Run(double timeLimit, int threads, bool log)
     if(mSolver == math_opt::SolverType::kGurobi)
     {
         args.parameters.threads = threads;
-        args.parameters.gurobi.param_values["NonConvex"] = "2";
+        if(!mLinearProducts)   // quadratic areas: non-convex MIQCP
+            args.parameters.gurobi.param_values["NonConvex"] = "2";
     }
 
     absl::StatusOr<math_opt::SolveResult> result = math_opt::Solve(mModel, mSolver, args);
@@ -781,7 +835,8 @@ MILPResult Model2MILP::CheckLoading(const std::vector<Array<int, 4>> &vetPos,
         math_opt::ComputeInfeasibleSubsystemArguments args;
         args.parameters.time_limit = absl::Seconds(timeLimit);
         args.parameters.threads = threads;
-        args.parameters.gurobi.param_values["NonConvex"] = "2";
+        if(!mLinearProducts)   // quadratic areas: non-convex MIQCP
+            args.parameters.gurobi.param_values["NonConvex"] = "2";
         auto iis = math_opt::ComputeInfeasibleSubsystem(mModel, math_opt::SolverType::kGurobi, args);
         if(iis.ok())
             std::cout << "Model2MILP: infeasible subsystem:\n" << iis->infeasible_subsystem << "\n";

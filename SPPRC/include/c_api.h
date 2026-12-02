@@ -47,6 +47,12 @@ extern "C"
     // (then none is loaded: the exact pricing would not be exact).
     int setRank1Cuts(int numCuts, const int* custs, const double* duals, const int* ids,
                      const int* memStart, const int* memCusts);
+    // Same with arc memory (Pecin et al. 2017): the memory of cut c is the arcs
+    // (memArcs[2p], memArcs[2p+1]), p = memStart[c] .. memStart[c+1]-1, in the route
+    // direction (customers 1..n-1; arcs with the depot are ignored). Traversing an arc
+    // outside the memory resets the counter of the cut.
+    int setRank1CutsArc(int numCuts, const int* custs, const double* duals, const int* ids,
+                        const int* memStart, const int* memArcs);
     int getMaxActiveCuts();
 }
 

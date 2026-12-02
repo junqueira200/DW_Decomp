@@ -5,7 +5,7 @@
 // can be moved between stops, minimizing the movement. Same constraints as
 // ContainerLoadingCP_MultDrop (OPP_CP_3D2); the "if b then c" constraints of the CP model are
 // Gurobi indicator constraints; the overlap areas (products) are non-convex quadratic
-// constraints.
+// constraints, or linear with a binary expansion (linearProducts = true: pure MILP).
 //
 // Gurobi must be loaded before (operations_research::LoadGurobiDynamicLibrary, main.cpp).
 
@@ -44,10 +44,13 @@ class Model2MILP
 {
   public:
     // items: pos = stop of the item, 1-based (as given to the CP models; not changed).
+    // linearProducts: the overlap areas u <= a * b are linear (binary expansion of the
+    // integer overlap length b, pure MILP) instead of non-convex quadratic constraints.
     Model2MILP(const Container           &container,
                const std::vector<Cuboid> &items,
                double                     supportArea,
-               double                     supportAreaLeft);
+               double                     supportAreaLeft,
+               bool                       linearProducts = false);
 
     // Solves model 2.
     MILPResult Solve(double timeLimit, int threads, bool log);
@@ -81,6 +84,7 @@ class Model2MILP
     std::vector<Cuboid> mItems;   // pos 0-based
     const double        mSupportArea;
     const double        mSupportAreaLeft;
+    const bool          mLinearProducts;
 
     int                           numStops = 0;
     size_t                        n = 0;
@@ -101,6 +105,9 @@ class Model2MILP
     // Relative direction (ContainerLoading::Model::RelativeDirection) of the pair (i, j).
     [[nodiscard]] math_opt::Variable Rel(int s, int i, int j, int dir) const;
     [[nodiscard]] math_opt::LinearExpression SupportOr0(int s, int i, int j) const;
+    // u <= a * b for overlap lengths a, b (quadratic, or linear if mLinearProducts).
+    void AddAreaUpper(math_opt::Variable u, math_opt::Variable a, math_opt::Variable b,
+                      const std::string &name);
 
     void BuildModel();
     void CreateVariables();

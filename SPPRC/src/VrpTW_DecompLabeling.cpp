@@ -56,6 +56,7 @@ VrpTW_DecompLabelingNS::VrpLabelingSubProb::VrpLabelingSubProb(
     labelingDataBackward = LabelingAlgorithmNS::LabelingData(
         vetStepSize, 2, instVrpTw->numClientes + 1, vetMaxResouces);
     labelingDataBackward.matDist = instVrpTw->matDist;
+    labelingDataBackward.rank1Transposed = true;   // backward run = transposed graph
 
     vetMatResCostForward = Vet3D_ResCost(instVrpTw->numClientes + 1, instVrpTw->numClientes + 1, 2);
     vetMatResCostForward.setVal(0.0);
@@ -423,13 +424,14 @@ int VrpTW_DecompLabelingNS::VrpLabelingSubProb::mergeBidirectional(
                                 continue;
 
                             // Rank-1 cuts: a cut with an odd counter on both sides
-                            // reaches 2 across the arc (u, v) -> one more penalty
-                            // (bits are already 0 if u or v is outside its memory).
+                            // reaches 2 across the arc (u, v) -> one more penalty, if
+                            // (u, v) is in its memory (else the counter is reset there).
                             // Penalties >= 0, so bestB / G / the sort stay valid bounds.
                             double rc = base + b.rc;
                             if(nCuts > 0)
                             {
-                                const auto both = F->rank1State & b.label->rank1State;
+                                const auto both = F->rank1State & b.label->rank1State &
+                                                  lF.keepArc(u, v);
                                 if(both.any())
                                 {
                                     for(int c = 0; c < nCuts; ++c)
@@ -820,7 +822,8 @@ double VrpTW_DecompLabelingNS::VrpLabelingSubProb::
 
                     if(nCuts > 0)
                     {
-                        const auto both = f.label->rank1State & b.label->rank1State;
+                        const auto both = f.label->rank1State & b.label->rank1State &
+                                          lF.keepArc(u, v);   // join along (u, v)
                         if(both.any())
                         {
                             for(int k = 0; k < nCuts; ++k)

@@ -421,13 +421,40 @@ void LabelingAlgorithmNS::LabelingData::updateRank1CutsData()
     }
 
 
-    // Limited memory masks (S ⊆ memory is set by setRank1Cuts)
-    for(int v = 0; v < numCust; ++v)
+    // Limited memory masks per arc. Vertex memory M (S ⊆ M, set by setRank1Cuts) = the arcs
+    // with both ends in M. On the transposed graph (backward run) the labeling arc (i, j) is
+    // the route arc (j, i).
+    for(auto &mask : rank1KeepArc)
+        mask.reset();
+    static std::vector<int> vetMem;
+    for(int cut = 0; cut < sizeVetRank1Cut; ++cut)
     {
-        rank1KeepMask[v].reset();
-        for(int cut = 0; cut < sizeVetRank1Cut; ++cut)
-            if(vetRank1Cut[cut].memory[v])
-                rank1KeepMask[v].set(cut);
+        const Rank1Cut &r = vetRank1Cut[cut];
+        if(r.arcMemory)
+        {
+            for(const auto &[i, j] : r.memArcs)
+            {
+                if(i < 0 || j < 0 || i >= numCust || j >= numCust)
+                {
+                    std::printf("Error, cut %d has memory arc (%d, %d) out of range\n", cut, i, j);
+                    PRINT_THROW();
+                }
+                if(rank1Transposed)
+                    rank1KeepArc[j * numCust + i].set(cut);
+                else
+                    rank1KeepArc[i * numCust + j].set(cut);
+            }
+        }
+        else
+        {
+            vetMem.clear();
+            for(int v = 0; v < numCust; ++v)
+                if(r.memory[v])
+                    vetMem.push_back(v);
+            for(int i : vetMem)
+                for(int j : vetMem)
+                    rank1KeepArc[i * numCust + j].set(cut);   // symmetric
+        }
     }
 }
 

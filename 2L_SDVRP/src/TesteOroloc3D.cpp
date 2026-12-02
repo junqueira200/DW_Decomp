@@ -891,9 +891,17 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
                     const std::vector<Cuboid> &cuboidsPos1 = vetCuboids;   // pos 1-based
                     {
                         const double milpStart = omp_get_wtime();
+                        // Overlap areas linearized (binary expansion, pure MILP) by default;
+                        // MILP_LINEAR=0: non-convex quadratic constraints (Gurobi NonConvex)
+                        const char *lin = std::getenv("MILP_LINEAR");
+                        const bool  linearProducts = !(lin && std::string(lin) == "0");
+                        std::printf("Model2MILP: overlap areas %s\n",
+                                    linearProducts ? "linear (binary expansion, MILP)"
+                                                   : "quadratic (non-convex MIQCP)");
                         Model2MILP_NS::Model2MILP milp(container, cuboidsPos1,
                                                       input.minSupportArea,
-                                                      input.minLeftSupportArea);
+                                                      input.minLeftSupportArea,
+                                                      linearProducts);
                         // MILP_SOLVER=scip: SCIP instead of Gurobi (e.g. without a license)
                         if(const char *sv = std::getenv("MILP_SOLVER"); sv && std::string(sv) == "scip")
                             milp.SetSolver(operations_research::math_opt::SolverType::kGscip);

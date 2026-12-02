@@ -980,11 +980,12 @@ bool LabelingAlgorithmNS::extendLabelForward(Label*				  label,
     newLabel->ptrLabel = label;
     newLabel->active = true;
     newLabel->typeLabel = Forward;
-    // Limited memory: forget the counters of the cuts whose memory does not contain t.
-    newLabel->rank1State = label->rank1State & lData.rank1KeepMask[t];
-
     if(lData.sizeVetRank1Cut > 0)
     {
+        // Limited memory: forget the counters of the cuts whose memory does not contain the
+        // arc (custI, t).
+        newLabel->rank1State = label->rank1State & lData.keepArc(custI, t);
+
         const VectorI& vetCuts = lData.rank1CutsOfCust[t];
         int size = lData.sizeRank1CutsOfCust[t];
 
@@ -997,7 +998,7 @@ bool LabelingAlgorithmNS::extendLabelForward(Label*				  label,
                 PRINT_THROW();
             }
 
-            if(newLabel->rank1State[cutId])        // t ∈ S ⊆ M: the mask kept this bit
+            if(newLabel->rank1State[cutId])        // counter 1 kept along (custI, t)
             {
                 newLabel->vetResources[0] += lData.vetRank1Cut[cutId].penalty;
                 newLabel->rank1State.reset(cutId);
@@ -1007,6 +1008,8 @@ bool LabelingAlgorithmNS::extendLabelForward(Label*				  label,
 
         }
     }
+    else
+        newLabel->rank1State.reset();            // labels are reused: no stale bits
 
     return true;
 }
@@ -1175,7 +1178,7 @@ LabelingAlgorithmNS::LabelingData::LabelingData(const Eigen::Vector<Step, 2> &ve
     rank1CutsOfCust     = Vector<VectorI>(numCust, VectorI(MaxActiveCuts, -1));
     sizeRank1CutsOfCust = VectorI(numCust, 0);
     vetRank1Cut         = Vector<Rank1Cut>(MaxActiveCuts);
-    rank1KeepMask       = Vector<std::bitset<MaxActiveCuts>>(numCust);
+    rank1KeepArc        = Vector<std::bitset<MaxActiveCuts>>(numCust * numCust);
     sizeVetRank1Cut     = 0;
 
     vetMatBound = Vector<Matrix<Bound, false>>(2);
