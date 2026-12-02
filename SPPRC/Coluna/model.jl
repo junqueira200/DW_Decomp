@@ -139,12 +139,12 @@ end
 # nodes are not counted by maxnumnodes (after_conquer! is not called for them).
 global UseStrongBranching::Bool = true
 const SbNumCandLP = 20
-const SbNumCandCG = 2
+const SbNumCandCG = 1   # was 2 (2026-12-02: half of the SB child conquers were discarded)
 const SbVerbose   = false   # true = print the score of every candidate
 # Capacity cut rounds in strong-branching phase 2. Coluna does not conquer the chosen
 # children again, so these are the only cut rounds at the non-root nodes (0 = cuts only
 # at the root).
-const SbCutRounds = 2
+const SbCutRounds = 1   # was 2
 
 # Branching on edges x_ij + x_ji (EdgeBranching.jl) instead of single arcs; the arc rule
 # stays with a lower priority for edge-integer solutions with fractional arcs.
