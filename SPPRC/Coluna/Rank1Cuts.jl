@@ -42,6 +42,10 @@ const R1DualTol         = 1e-9
 # :arc, :vertex or :full (see above); env R1_MEMORY overrides it (test runs)
 const R1Memory          = Symbol(get(ENV, "R1_MEMORY", "arc"))
 const R1LimitedMemory   = R1Memory !== :full
+# Arc memory: also store the reverse of every arc (a column going through the same stretch
+# backwards keeps its counter: fewer enlargements, slightly larger memory).
+# env R1_ARC_BOTH = 1 / 0 overrides it (test runs)
+const R1ArcBothDirections = get(ENV, "R1_ARC_BOTH", "0") == "1"
 const R1CutMinAge       = 2      # CutCleanup: remove a rank-1 cut after this many calls with dual 0
 
 # Stop rule for the cut rounds (capacity + rank-1), checked at the start of every cut
@@ -152,6 +156,7 @@ function r1MemoryArcs(S::NTuple{3,Int}, routes)
             else
                 for p in open:(q - 1)
                     push!(A, (r[p], r[p + 1]))
+                    R1ArcBothDirections && push!(A, (r[p + 1], r[p]))
                 end
                 open = 0
             end
@@ -472,7 +477,9 @@ function rank1Print()
     println("Rank-1 cuts: ", r1Stats[4], " added in ", r1Stats[3], " separation rounds",
             " (max ", R1MaxCutsPerRound, " per round, ", R1MaxActive[], " active)")
     println("  pricing calls with cuts: ", r1Stats[1], ", max cuts with dual < 0: ", r1Stats[2])
-    R1LimitedMemory && println("  limited ", R1Memory, " memory: ", r1Stats[7],
+    R1LimitedMemory && println("  limited ", R1Memory,
+                               R1Memory === :arc && R1ArcBothDirections ? " (both directions)" : "",
+                               " memory: ", r1Stats[7],
                                " memories enlarged, mean ", R1Memory === :arc ? "|A| " : "|M| ",
                                round(r1Stats[8] / max(1, r1Stats[4] + r1Stats[7]), digits = 1))
     r1Stats[5] > 0 && println("  WARNING: ", r1Stats[5], " cut duals > 0 (sign convention?)")
