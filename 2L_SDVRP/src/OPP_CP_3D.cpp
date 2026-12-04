@@ -1271,14 +1271,19 @@ void ContainerLoadingCP::CreateBalancedLoading()
 
         }
 
-        int64_t limit = (int64_t)((int64_t)(std::ceil(input.balancedLoadingD * totalMass)) *
-                                  scaleBalancedLoading2);
+        // Limit rounded down: the checker (Bin::computeLoadingBalancing) uses the exact
+        // balancedLoadingD * totalMass; ceil let loadings over the limit pass (S20_288T truck 5).
+        int64_t limit = (int64_t)std::floor(input.balancedLoadingD * (double)totalMass *
+                                            (double)scaleBalancedLoading2);
 
         //std::printf("sumDemand stop(%d): %d; limit: %d\n", s, (int)totalMass,
         //            (int)std::ceil(input.balancedLoadingD * totalMass));
 
 
-        mModelCP.AddLessOrEqual(exp0, limit);
+        // Each resLeft is rounded down (AddDivisionEquality), less than 1 unit per item: the
+        // exact left sum is < exp0 + |items| (same margin as ContainerLoadingCP_MultDrop). The
+        // right sum (total - exp0) is already an upper bound of the exact one.
+        mModelCP.AddLessOrEqual(exp0 + (int64_t)vetOfStops[s].size(), limit);
 
         mModelCP.AddEquality(sumLeftBalancedLoading[s], exp0);
         mModelCP.AddEquality(sumRightBalancedLoading[s],
