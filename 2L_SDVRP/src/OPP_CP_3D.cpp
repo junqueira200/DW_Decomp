@@ -278,8 +278,9 @@ void ContainerLoadingCP::PrintSolution(std::vector<Array<int, 4>> &vetPos,
 
     for(size_t i = 0; i < mItems.size(); ++i)
     {
-        bool placedOnLeft = operations_research::sat::SolutionIntegerValue(mResponse,
-                                                                            mPlacedOnLeft[i]);
+        // mPlacedOnLeft exists only with compactness (the value is not used here)
+        // bool placedOnLeft = input.compactness &&
+        //     operations_research::sat::SolutionIntegerValue(mResponse, mPlacedOnLeft[i]);
         //std::printf("%d: %d\n", mItems[i].InternId, placedOnLeft);
 
         if(input.axleWights)
