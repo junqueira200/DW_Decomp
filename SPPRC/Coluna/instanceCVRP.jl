@@ -109,6 +109,19 @@ function getMaxNumberOfRoutes()
     return ccall((:getMaxNumberOfRoutes, LIB), Cint, ())
 end
 
+# ng-set size from the mean number of customers per route (tested 2026-12-04, 14-min trees):
+# long routes -> the exact pricing dominates and size 4 is 1.5-2x faster (E-n101-k8, E-n76-k7);
+# short routes -> branching dominates and size 8 (weaker relaxation avoided) is 11-36% faster
+# (E-n76-k8/k10/k14, E-n101-k14). Env NG_SIZE overrides the rule.
+const NgLongRouteCustomers = 10.0     # size 4 if (customers / vehicles) >= this
+const NgSizeLongRoutes     = 4
+const NgSizeShortRoutes    = 8
+
+function ngSetSizeRule(numCustomers::Int, numVehicles::Int)
+    haskey(ENV, "NG_SIZE") && return parse(Int, ENV["NG_SIZE"])
+    return numCustomers / numVehicles >= NgLongRouteCustomers ? NgSizeLongRoutes : NgSizeShortRoutes
+end
+
 function createInstance(instanceStr::String)
     cvrp, _, _ = readCVRPLIB(instanceStr)
     n = maximum(cvrp.customers) - 1
@@ -128,6 +141,11 @@ function createInstance(instanceStr::String)
     setDemand(inst)
     setCapacityVehicle(inst)
     setNumberOfVehicles(inst.numberOfVehicles)
+
+    ngSize = ngSetSizeRule(length(inst.customers), k)
+    ccall((:setNgSetSize, LIB), Cvoid, (Cint,), ngSize)
+    println("ng-set size: ", ngSize, " (", round(length(inst.customers) / k, digits = 1),
+            " customers per route", haskey(ENV, "NG_SIZE") ? ", NG_SIZE" : "", ")")
 
     setVrpLabelingSubProb()
     println("After")

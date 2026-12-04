@@ -1,68 +1,130 @@
 #include "c_api.h"
 
+#include <cmath>
+#include <limits>
+
 using namespace InstanceVRPTW_NS;
 using namespace LabelingAlgorithmNS;
 using namespace VrpTW_DecompLabelingNS;
 
-// ng-sets built from the distances (setVrpLabelingSubProb) and the customers added to
-// all of them (NgHotCustomersG, sorted).
-static VetBitSet        ngSetBase;
-static std::vector<int> ngHotCusts;
-static int              ngHotIters = 0;     // pricing calls since the last change
+// ng-sets built from the distances (setVrpLabelingSubProb) and the customers added to each
+// of them (ngHotPicks[i], sorted; see updateNgHotCustomers).
+static VetBitSet                     ngSetBase;
+static std::vector<std::vector<int>> ngHotPicks;
+static int                           ngHotIters = 0;     // pricing calls since the last change
+static bool                          ngHotRebuild = false; // settings changed: rebuild the ng-sets
 
-// The NgHotCustomersG customers in S of the most loaded cuts go into every ng-set
-// (from the base ng-sets). Ties: lower customer first. Customers in no cut are skipped.
+// Customers added to the ng-sets (from the base ng-sets), k = NgHotCustomersG:
+//  NgHotModeG = 0 (global): the k customers in S of the most loaded cuts go into every
+//      N(i). Ties: lower customer first. Customers in no cut are skipped.
+//  NgHotModeG = 2 (neighbours): the global top-k hot customers; each hot customer h goes
+//      into N(j) of every customer j in its base ng-set N(h) (used with NgHotSwapG = false).
+//  NgHotModeG = 3 (clique): the global top-k hot customers; each hot customer gets the other
+//      k-1 hot customers in its N(h); other ng-sets unchanged (used with NgHotSwapG = false).
+//  NgHotModeG = 1 (pairs): C[i][j] = number of loaded cuts with i and j in S; N(i) gets
+//      the k customers j with the largest C[i][j] > 0. Ties: closer to i first.
+// NgHotSwapG = true: each added customer replaces the farthest (from i) customer of N(i)
+// that is not added, so |N(i)| stays the same. false: only added (N(i) grows by up to k).
 static void updateNgHotCustomers(const LabelingData &ld, int n)
 {
-    std::vector<int> cnt(n, 0);
-    for(int c = 0; c < ld.sizeVetRank1Cut; ++c)
-        for(int i = 0; i < ld.vetRank1Cut[c].sizeVetS; ++i)
-            ++cnt[ld.vetRank1Cut[c].vetS[i]];
+    const int kMax = std::max(NgHotCustomersG, 0);
+    std::vector<std::vector<int>> picks(n);
+    std::vector<int> cnt;          // global: per customer; pairs: n x n
+    std::vector<int> hot;          // global mode only (print)
 
-    std::vector<int> order;
-    for(int i = 1; i < n; ++i)
-        if(cnt[i] > 0)
-            order.push_back(i);
-    const int k = std::min<int>(std::max(NgHotCustomersG, 0), (int)order.size());
-    std::partial_sort(order.begin(), order.begin() + k, order.end(),
-                      [&](int a, int b) { return cnt[a] > cnt[b] || (cnt[a] == cnt[b] && a < b); });
-    std::vector<int> hot(order.begin(), order.begin() + k);
-    std::sort(hot.begin(), hot.end());
+    if(NgHotModeG == 1)
+    {
+        cnt.assign(n * n, 0);
+        for(int c = 0; c < ld.sizeVetRank1Cut && kMax > 0; ++c)
+        {
+            const auto &cut = ld.vetRank1Cut[c];
+            for(int a = 0; a < cut.sizeVetS; ++a)
+                for(int b = 0; b < cut.sizeVetS; ++b)
+                    if(a != b)
+                        ++cnt[cut.vetS[a] * n + cut.vetS[b]];
+        }
+        std::vector<int> order;
+        for(int i = 1; i < n && kMax > 0; ++i)
+        {
+            order.clear();
+            for(int j = 1; j < n; ++j)
+                if(j != i && cnt[i * n + j] > 0)
+                    order.push_back(j);
+            const int k = std::min<int>(kMax, (int)order.size());
+            std::partial_sort(order.begin(), order.begin() + k, order.end(), [&](int a, int b) {
+                const int ca = cnt[i * n + a], cb = cnt[i * n + b];
+                if(ca != cb)
+                    return ca > cb;
+                const auto da = instanceVrptw.matDist(i, a), db = instanceVrptw.matDist(i, b);
+                return da < db || (da == db && a < b);
+            });
+            picks[i].assign(order.begin(), order.begin() + k);
+            std::sort(picks[i].begin(), picks[i].end());
+        }
+    }
+    else
+    {
+        cnt.assign(n, 0);
+        for(int c = 0; c < ld.sizeVetRank1Cut; ++c)
+            for(int i = 0; i < ld.vetRank1Cut[c].sizeVetS; ++i)
+                ++cnt[ld.vetRank1Cut[c].vetS[i]];
+
+        std::vector<int> order;
+        for(int i = 1; i < n; ++i)
+            if(cnt[i] > 0)
+                order.push_back(i);
+        const int k = std::min<int>(kMax, (int)order.size());
+        std::partial_sort(order.begin(), order.begin() + k, order.end(),
+                          [&](int a, int b) { return cnt[a] > cnt[b] || (cnt[a] == cnt[b] && a < b); });
+        hot.assign(order.begin(), order.begin() + k);
+        std::sort(hot.begin(), hot.end());
+        for(int i = 1; i < n; ++i)
+            for(int h : hot)
+                if(h != i && (NgHotModeG != 2 || ngSetBase[h][i]) &&
+                   (NgHotModeG != 3 || std::binary_search(hot.begin(), hot.end(), i)))
+                    picks[i].push_back(h);
+    }
 
     ++ngHotIters;
-    if(hot == ngHotCusts || ngHotIters < NgHotMinItersG)
+    if(ngHotIters < NgHotMinItersG)
         return;
-    ngHotIters = 0;
+    if(ngHotPicks.empty())
+        ngHotPicks.assign(n, {});
+    if(picks == ngHotPicks && !ngHotRebuild)
+        return;
+    ngHotIters   = 0;
+    ngHotRebuild = false;
 
-    // Each customer i keeps |N(i)| = NgSetSize: every hot customer added to N(i) replaces
-    // the farthest (from i) customer of N(i) that is not hot.
     VetBitSet &ng = vrpLabelingSubProb->ngSet.vetNgSet;
     ng = ngSetBase;
     std::vector<int> members;
+    int numSetsChanged = 0, numAdded = 0;
     for(int i = 1; i < n; ++i)
     {
+        const std::vector<int> &add = picks[i];
         int numAdd = 0;
-        for(int h : hot)
-            if(h != i && !ng[i][h])
+        for(int h : add)
+            if(!ng[i][h])
                 ++numAdd;
         if(numAdd == 0)
             continue;
+        ++numSetsChanged;
+        numAdded += numAdd;
 
         members.clear();
         for(int j = 1; j < n; ++j)
-            if(ng[i][j] && !std::binary_search(hot.begin(), hot.end(), j))
+            if(ng[i][j] && j != i && !std::binary_search(add.begin(), add.end(), j))
                 members.push_back(j);
         std::sort(members.begin(), members.end(), [&](int a, int b) {
             return instanceVrptw.matDist(i, a) > instanceVrptw.matDist(i, b);
         });
-        for(int r = 0; r < numAdd && r < (int)members.size(); ++r)
+        for(int r = 0; NgHotSwapG && r < numAdd && r < (int)members.size(); ++r)
             ng[i].reset(members[r]);
-        for(int h : hot)
-            if(h != i)
-                ng[i].set(h);
-        if(ng[i].count() != ngSetBase[i].count())
+        for(int h : add)
+            ng[i].set(h);
+        if(ng[i].count() != ngSetBase[i].count() + (NgHotSwapG ? 0 : numAdd))
         {
-            std::printf("updateNgHotCustomers: |N(%d)| = %zu, expected %zu\n", i,
+            std::printf("updateNgHotCustomers: |N(%d)| = %zu, base %zu\n", i,
                         ng[i].count(), ngSetBase[i].count());
             PRINT_THROW();
         }
@@ -70,18 +132,85 @@ static void updateNgHotCustomers(const LabelingData &ld, int n)
 
     if(PrintNgHotG)
     {
-        std::printf("ngHotCustomers:");
-        for(int h : hot)
-            std::printf(" %d(%d)", h, cnt[h]);
-        std::printf("\n");
+        if(NgHotModeG == 3)
+            std::printf("ngHotCustomers (clique, k = %d, %s): %d ng-sets changed, %d added\n",
+                        kMax, NgHotSwapG ? "swap" : "add", numSetsChanged, numAdded);
+        else if(NgHotModeG == 2)
+            std::printf("ngHotCustomers (neighbours, k = %d, %s): %d ng-sets changed, %d added\n",
+                        kMax, NgHotSwapG ? "swap" : "add", numSetsChanged, numAdded);
+        else if(NgHotModeG == 1)
+            std::printf("ngHotCustomers (pairs, k = %d, %s): %d ng-sets changed, %d customers added\n",
+                        kMax, NgHotSwapG ? "swap" : "add", numSetsChanged, numAdded);
+        else
+        {
+            std::printf("ngHotCustomers:");
+            for(int h : hot)
+                std::printf(" %d(%d)", h, cnt[h]);
+            std::printf("\n");
+        }
     }
-    ngHotCusts = hot;
+    ngHotPicks = std::move(picks);
 }
 
 extern "C"
 void setNgHotCustomers(int k)
 {
     NgHotCustomersG = k;
+}
+
+// Dynamic ng-sets (Roberti & Mingozzi): adds members[p] to N(owners[p]) for every pair p,
+// unless N(owner) already has NgMaxSizeG customers. Changes the base ng-sets too (the hot
+// customer rebuild starts from them), so the sets only grow, for the whole tree.
+// Returns the number of customers added.
+// NgAugSwapG = true: when N(owner) is full, the member replaces the farthest (from owner)
+// customer of N(owner) that was not added by addNgMembers; skipped if there is none.
+static VetBitSet ngDynAdded;          // customers added to each ng-set by addNgMembers
+
+extern "C"
+int addNgMembers(int num, const int* owners, const int* members)
+{
+    VetBitSet &ng = vrpLabelingSubProb->ngSet.vetNgSet;
+    const int  n  = instanceVrptw.numClientes;
+    if(ngDynAdded.size() != ngSetBase.size())
+        ngDynAdded = VetBitSet(ngSetBase.size());
+    int added = 0;
+    for(int p = 0; p < num; ++p)
+    {
+        const int t = owners[p], i = members[p];
+        if(t < 1 || t >= n || i < 1 || i >= n || t == i || ngSetBase[t][i])
+            continue;
+        if((int)ngSetBase[t].count() >= NgMaxSizeG)
+        {
+            if(!NgAugSwapG)
+                continue;
+            int out = -1;                              // farthest member not added here
+            for(int j = 1; j < n; ++j)
+                if(ngSetBase[t][j] && !ngDynAdded[t][j] &&
+                   (out < 0 || instanceVrptw.matDist(t, j) > instanceVrptw.matDist(t, out)))
+                    out = j;
+            if(out < 0)
+                continue;
+            ngSetBase[t].reset(out);
+            ng[t].reset(out);
+        }
+        ngSetBase[t].set(i);
+        ng[t].set(i);
+        ngDynAdded[t].set(i);
+        ++added;
+    }
+    return added;
+}
+
+extern "C"
+void setNgAugSwap(int swap)
+{
+    NgAugSwapG = swap != 0;
+}
+
+extern "C"
+void setNgMaxSize(int size)
+{
+    NgMaxSizeG = size;
 }
 
 // Current ng-set of node i (customers written to custsOut); returns its size.
@@ -94,6 +223,28 @@ int getNgSet(int i, int* custsOut)
         if(ng[j])
             custsOut[size++] = j;
     return size;
+}
+
+// Size of the ng-sets built by setVrpLabelingSubProb (call it before). Default NgSetSize.
+extern "C"
+void setNgSetSize(int size)
+{
+    NgSetSizeG = size;
+}
+
+extern "C"
+void setNgHotMode(int mode)
+{
+    NgHotModeG = mode;
+    ngHotIters = NgHotMinItersG;  // the next call may change the ng-sets
+}
+
+extern "C"
+void setNgHotSwap(int swap)
+{
+    NgHotSwapG   = swap != 0;
+    ngHotRebuild = true;          // same picks may now give other ng-sets
+    ngHotIters   = NgHotMinItersG;
 }
 
 extern "C"
@@ -124,6 +275,51 @@ void setDemand(int i, int dem)
     instanceVrptw.vetClieDem[i] = dem;
 }
 
+// ng-sets from the arc reduced costs of this pricing call (NgRcModeG != 0): N(j) = the
+// NgSetSizeG customers i with the smallest cost of returning to i from j:
+//   NgRcModeG = 1: rc(j, i)              (= c_ji - pi_i - capacity-cut duals)
+//   NgRcModeG = 2: rc(j, i) + rc(i, j)   (2-cycle i -> j -> i)
+// Ties: closer to j first. Arcs fixed to 0 (rc = Inf) come last.
+static void updateNgFromReducedCosts(const double *rc, int n)
+{
+    VetBitSet &ng = vrpLabelingSubProb->ngSet.vetNgSet;
+    const int  size = std::min(NgSetSizeG, std::max(n - 2, 0));
+    std::vector<std::pair<double, int>> cand;
+    for(int j = 1; j < n; ++j)
+    {
+        cand.clear();
+        for(int i = 1; i < n; ++i)
+        {
+            if(i == j)
+                continue;
+            double v = rc[j * n + i];
+            if(NgRcModeG == 2)
+                v += rc[i * n + j];
+            if(!std::isfinite(v))
+                v = std::numeric_limits<double>::max();
+            cand.emplace_back(v, i);
+        }
+        std::partial_sort(cand.begin(), cand.begin() + size, cand.end(),
+                          [&](const auto &a, const auto &b) {
+                              if(a.first != b.first)
+                                  return a.first < b.first;
+                              return instanceVrptw.matDist(j, a.second) < instanceVrptw.matDist(j, b.second);
+                          });
+        ng[j].reset();
+        for(int k = 0; k < size; ++k)
+            ng[j].set(cand[k].second);
+    }
+}
+
+extern "C"
+void setNgRcMode(int mode)
+{
+    NgRcModeG = mode;
+    if(mode == 0 && vrpLabelingSubProb)
+        vrpLabelingSubProb->ngSet.vetNgSet = ngSetBase;   // back to the distance ng-sets
+    ngHotRebuild = true;                                  // hot customers (if on) re-applied
+}
+
 extern "C"
 int solveSpprc(double*	reducedCosts,
                int* 	vetRoutesOutput,
@@ -134,6 +330,9 @@ int solveSpprc(double*	reducedCosts,
 {
     static ArrayReducedCost arrayReducedCost;
     int n = instanceVrptw.numClientes;
+
+    if(NgRcModeG != 0)
+        updateNgFromReducedCosts(reducedCosts, n);
 
     bool complete = false;
     int numSol =
@@ -167,7 +366,8 @@ void setVrpLabelingSubProb()
     vrpLabelingSubProb = new
         VrpLabelingSubProb(instanceVrptw, instanceVrptw.sumDist(), vetMaxResources);
     ngSetBase = vrpLabelingSubProb->ngSet.vetNgSet;
-    ngHotCusts.clear();
+    ngDynAdded = VetBitSet(ngSetBase.size());
+    ngHotPicks.clear();
     ngHotIters = NgHotMinItersG;
 }
 

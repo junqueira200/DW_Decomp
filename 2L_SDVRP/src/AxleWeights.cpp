@@ -109,8 +109,11 @@ bool AxleWeightsNS::SemiTrailer::checkAxleWeights(SolucaoNS::Bin &bin,
     if(ptrSumM)
         *ptrSumM = sumM;
 
+    if(fK <= 0.0)
+        return 0.0;
+
     // 1.01
-    if(fFA > (double)maxMassFrontAxle * GravityCm)
+    if(fFA > (double)maxMassFrontAxle * GravityCm && fFA <= 0)
     {
         if(print)
             std::printf("fFA\n");
@@ -118,7 +121,7 @@ bool AxleWeightsNS::SemiTrailer::checkAxleWeights(SolucaoNS::Bin &bin,
         return false;
     }
 
-    if(fRA > (double)maxMassRearAxle * GravityCm)
+    if(fRA > (double)maxMassRearAxle * GravityCm && fRA <= 0.0)
     {
         if(print)
             std::printf("fRA\n");
@@ -126,7 +129,7 @@ bool AxleWeightsNS::SemiTrailer::checkAxleWeights(SolucaoNS::Bin &bin,
         return false;
     }
 
-    if(fTA > (double)maxMassTrailerAxle * GravityCm) // ||
+    if(fTA > (double)maxMassTrailerAxle * GravityCm && fTA <= 0.0) // ||
     {
         if(print)
             std::printf("fTA\n");

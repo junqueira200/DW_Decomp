@@ -14,6 +14,7 @@
 #include "Solucao.h"
 #include "c_api.h"
 #include "Model2MILP.h"
+#include <filesystem>
 #include <fstream>
 #include <omp.h>
 
@@ -553,66 +554,100 @@ MultDropResult solveMultDrop(const ContainerLoading::Algorithms::CPSolverParams 
 }
 } // namespace
 
+// Runs the CP models 0, 1 and 2 on every truck of the solution read by readSolOroloc3D_3
+// (--modelType 3 also runs the MILP of model 2, MathOpt + Gurobi, as a fourth model):
+//   0: ContainerLoadingCP, the loading is checked only at the loading point;
+//   1: ContainerLoadingCP, one loading checked at every stop;
+//   2: ContainerLoadingCP_MultDrop, feasible at every stop, the items can move between stops
+//      (minimize the movement);
+//   3: Model2MILP (model 2 as a MILP).
+// input.modelType is set to the model before each run (it is read by the CP model, OPP_CP_3D,
+// and by the checker, Bin::checkFeasibility) and restored at the end.
+// Output:
+//   <out>/oroloc3D.csv              one line per truck with the results of every model
+//                                   (header written when the file is new)
+// and one set of files per model m:
+//   <out>/CSV/<inst>_model<m>.csv   item positions (writeSoltionOroloc2)
+//   <out>/Plot/Model<m>/<inst>.txt  solution in the Oroloc3D format (printSol)
 void TesteOroloc3D_NS::testeOroloc3D_2()
 {
     // setClassical3DPackingProblem();
     setOroloc3DProblem(true);
 
     std::printf("testeOroloc3D_2\n");
-    int numItems = 2;
 
-    Solucao sol, solCp, solCp2, solHeur;
+    Solucao sol;
     readSolOroloc3D_3(sol);
-    solCp.copiaSolucao(sol);
-    solHeur.copiaSolucao(sol);
-    solCp2.copiaSolucao(sol);
 
-    auto vetPackingType = {PackingType::Complete};
-    // PackingType::Complete}; //, PackingType::NoSupport, PackingType::LoadingOnly};
+    std::vector<int> vetModels = {0, 1, 2};
+    if(input.modelType == 3)
+        vetModels.push_back(3);
 
-    std::map<PackingType, std::string> mapPackingTypeToString;
-    mapPackingTypeToString[PackingType::Complete] 		= "Complete";
-    mapPackingTypeToString[PackingType::NoSupport] 		= "NoSupport";
-    mapPackingTypeToString[PackingType::LoadingOnly] 	= "LoadingOnly";
+    const int numModels = (int)vetModels.size();
+    std::vector<Solucao> vetSolModel(numModels);   // loading found by each model
+    for(Solucao &solM : vetSolModel)
+        solM.copiaSolucao(sol);
 
-    std::map<StatusOroloc3D, std::string> mapStatusOroloc3D_ToString;
-    mapStatusOroloc3D_ToString[INFEASIBLE] 	= "INFEASIBLE";
-    mapStatusOroloc3D_ToString[TIME_LIMIT] 	= "TIME_LIMIT";
-    mapStatusOroloc3D_ToString[FEASIBLE] 	= "FEASIBLE";
+    // Per model: trucks with a feasible (checked) loading, trucks run
+    std::vector<int> vetNumFeasible(numModels, 0);
+    int              numTrucks = 0;
+    notFeasibleG = 0;   // irace: trucks without a feasible loading in model 0
 
-    int numCompleteFeasible = 0;
-    notFeasibleG = 0;
-    double sumResidualFailed = 0.0;   // sum over failed vehicles of r/(1+r)
+    // oroloc3D.csv: models 0 and 1 -> Status; Time; models 2 and 3 (movement of the items between
+    // stops) also Objective; LB; UB; MovedItems
+    const std::string summaryFile = input.strOutputFolder + "/oroloc3D.csv";
+
+    // orolocInfeasible.csv: for every model proven INFEASIBLE (models 0, 1, 2), the constraints
+    // whose removal makes it feasible. Each active constraint is removed alone; only if none of
+    // them works, every pair is removed. FeasibleWithout: the single constraints (or the pairs,
+    // "A+B") separated by " | ", NONE if no single constraint or pair works. Time: total time
+    // of the relaxed solves (each with the time limit of the model; TIME_LIMIT = not feasible).
+    const std::string infeasibleFile = input.strOutputFolder + "/orolocInfeasible.csv";
+    struct Constraint
+    {
+        const char *name;
+        bool       *flag;   // input flag read by the models and by the checker
+    };
+    const std::vector<Constraint> vetConstraints = {
+        {"Lifo", &input.lifo},
+        {"AxleWeights", &input.axleWights},
+        {"BalancedLoading", &input.balancedLoading},
+        {"Compactness", &input.compactness},
+        {"Support", &input.support}};   // Fragility is never removed
+    std::string       strHeader = "Inst; Seed; TruckId; NumberOfItems";
+    for(int model : vetModels)
+    {
+        strHeader += std::format("; M{0}_Status; M{0}_Time", model);
+        if(model >= 2)
+            strHeader += std::format("; M{0}_Objective; M{0}_LB; M{0}_UB; M{0}_MovedItems", model);
+    }
 
     if constexpr(!RunIrace)
+    {
         std::cout << "Veic: " << instanciaG.vetDimVeiculo << "\n";
+        if(!std::filesystem::exists(summaryFile))
+            appendToFile(summaryFile, strHeader);
+        if(!std::filesystem::exists(infeasibleFile))
+            appendToFile(infeasibleFile,
+                         "Inst; Seed; TruckId; NumberOfItems; Model; FeasibleWithout; NumTried; Time");
+    }
 
-    Solucao solCpSat(instanciaG);
-
-    // --modelType 3: MILP of model 2 (Model2MILP, MathOpt + Gurobi), checked at every stop.
-    const bool milpCheck = input.modelType == 3;
+    const int  modelTypeSave = input.modelType;
+    const bool inputAxleWights = input.axleWights;
 
     for(int veic = 0; veic < sol.vetBin.size(); ++veic)
     {
-
         if(input.truck >= 0 && veic != input.truck)
             continue;
 
-        Bin &bin = sol.vetBin[veic];
-        Bin &binCp = solCp.vetBin[veic];
-        // Bin  &binCp2 = solCp2.vetBin[veic];
-        Bin  &bin2 = solHeur.vetBin[veic];
-        Rota &rota = solCp.vetRota[veic];
-        bin2.reset();
-        binCp.reset();
+        Bin  &bin = sol.vetBin[veic];
+        Rota &rotaSol = sol.vetRota[veic];
 
-        if(bin.vazio() && sol.vetRota[veic].numPos <= 2)
-        {
+        if(bin.vazio() && rotaSol.numPos <= 2)
             continue;
-        }
 
         if constexpr(!RunIrace)
-            std::printf("%s\n\n", sol.vetRota[veic].printRota().c_str());
+            std::printf("%s\n\n", rotaSol.printRota().c_str());
 
         VectorI vetItemsCp;
         int     numItems = 0;
@@ -624,202 +659,43 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
             {
                 std::printf("numItems: %d\n", numItems);
                 for(int i = 0; i < numItems; ++i)
-                   std::printf("%d ", vetItemsCp[i]);
-                std::printf("\n:");
+                    std::printf("%d ", vetItemsCp[i]);
+                std::printf("\n");
             }
-            // continue;					// for(int veic = 0)
         }
         else
         {
-            numItems = copiaItensCliente(sol.vetRota[veic].vetRota[1], vetItemsCp);
+            numItems = copiaItensCliente(rotaSol.vetRota[1], vetItemsCp);
             if constexpr(!RunIrace)
                 std::printf("Cliente unico\n");
         }
 
         const VectorI vetItems = vetItemsCp;
+        numTrucks += 1;
 
-        std::string output =
-            std::format("{}; {}; {}; {}; ", input.strInst, RandNs::estado_, veic, numItems);
+        const std::string truckPrefix =
+            std::format("{}; {}; {}; {}", input.strInst, RandNs::estado_, veic, numItems);
+        std::string output = truckPrefix;
 
-        // std::reverse(vetItems.begin(), vetItems.begin() + numItems);
         RandNs::startEngine(RandNs::estado_, true);
-        // Bin binRandKey;
         VectorI vetSumAreasLeft(numItems, 0);
         VectorI vetSumAreasLeft2(numItems, 0);
 
-        double ompStartGA = omp_get_wtime();
-        vetPackinErros.setAll(0);
-        vetDeadEndItem.setAll(0);
-        vetFinalCheckFail.setAll(0);
-        // GA disabled (CSV: NO_RUN)
-        bool   resultRandKey = false; // ga(bin2, solCp.vetRota[veic], &vetItems, numItems);
-        //                        kRandomKeys(bin2, solCp.vetRota[veic], &vetItems, numItems);
-
-        if constexpr(!RunIrace && PrintBrkgaStat)
-        {
-            const char *names[] = {"Geometric", "Lifo", "Support", "Axle", "Balance",
-                                   "Compact", "Fragility", "Boundary"};
-            std::printf("%-10s %14s %10s %10s\n", "Constraint", "CandRejects", "DeadEnd", "FinalFail");
-            for(int e = 0; e <= PackingErroSize; ++e)
-                std::printf("%-10s %14lld %10lld %10lld\n", names[e],
-                            e < PackingErroSize ? (long long)vetPackinErros[e] : 0LL,
-                            (long long)vetDeadEndItem[e], (long long)vetFinalCheckFail[e]);
-        }
-
-        double timeGA = omp_get_wtime() - ompStartGA;
-
-        if(resultRandKey)
-        {
-            if(!checkIfPackedAllTheItems(bin2, vetItems, numItems))
-            {
-                std::printf("Error in the BRKGA!\n");
-                PRINT_THROW();
-            }
-            // std::printf("BRKGA: \n");
-            bin2.checkFeasibility(&solCp.vetRota[veic], false, false, nullptr);
-            /*
-            std::printf("BRKGA: \n%s\n", bin2.printPlot().c_str());
-            std::printf("Items: ");
-            for(int i=0; i < numItems; ++i)
-            {
-                std::printf("%d: (cust: %d)\n", vetItems[i],
-            instanciaG.vetItens[vetItems[i]].customer);
-            }
-
-            std::printf("\n\n");
-            */
-
-            // std::printf("Plot:\n %s\n", bin2.printPlot().c_str());
-            // PRINT_THROW();
-        }
-        else
-        {
-            bin2.reset();
-            notFeasibleG += 1;
-            const double r = GA_NS::lastBestUnweighted;
-            sumResidualFailed += r / (1.0 + r);
-            // binCp.numItens = 0;
-            // continue;
-        }
-
-        /*
-        Bin newBin;
-
-        bool newHeuristic = testSequencial(bin, newBin, solCp.vetRota[veic]);
-
-        if(newHeuristic)
-        {
-            std::printf("NEW HEURISTIC(testSequencial) FOUND A SOLUTION!\n");
-        }
-        else
-            std::printf("NEW HEURISTIC(testSequencial) DIDEN FOUND A SOLUTION!\n");
-        */
-
-
-        if constexpr(!RunIrace)
-            std::printf("GA: %d; time: %f\n\n", (int)resultRandKey, timeGA);
-
-        double ompStart = omp_get_wtime();
-        RandNs::startEngine(RandNs::estado_, true);
-        // TODO remove comment!
-        /*
-        bool feasibleSolConst = construtivoBinPacking(bin2,
-                                                      vetItems,
-                                                      numItems,
-                                                      input.aphaBin,
-                                                      std::numeric_limits<int64_t>::max(),
-                                                      &solCp.vetRota[veic]);
-        */
-        // std::printf("INI packItemsIntoBin\n");
-        bool feasibleSolConst = false; // packItemsIntoBin(bin2, solCp.vetRota[veic], vetItems,
-                                       //            numItems, true, false);
-        // std::printf("END packItemsIntoBin\n");
-        // if(!feasibleSolConst)
-        //     bin2.reset();
-
-        if(resultRandKey)
-        {
-            // std::printf("Plot: \n%s\n\n", binRandKey.printPlot().c_str());
-            // std::printf("Before \n");
-
-            useValuesFromHeuristic = true;
-            posX = VectorI();
-            posY = VectorI();
-            posZ = VectorI();
-            rot = VectorI();
-
-            for(int i = 0; i < bin2.numItens; ++i)
-            {
-                int itemId = vetItems[i];
-                int indexInBin = -1;
-
-                for(int j = 0; j < bin2.numItens; ++j)
-                {
-                    if(itemId == bin2.vetItemId[j])
-                    {
-                        indexInBin = j;
-                        break;
-                    }
-                }
-
-                if(indexInBin == -1)
-                {
-                    std::printf("Error, itemId(%d) not find!\n", itemId);
-                    PRINT_THROW();
-                }
-
-                int px = (int)bin2.vetPosItem[indexInBin].vetDim[0];
-                int py = (int)bin2.vetPosItem[indexInBin].vetDim[1];
-                int pz = (int)bin2.vetPosItem[indexInBin].vetDim[2];
-
-                // std::printf("id(%d), %d(%d): %d, %d, %d\n", itemId, i, indexInBin, px, py, pz);
-
-                posX.push_back(px);
-                posY.push_back(py);
-                posZ.push_back(pz);
-                rot.push_back((int)bin2.vetRotacao[indexInBin]);
-            }
-
-            // std::printf("\n\nAfter\n");
-            useValuesFromHeuristic = false;
-        }
-        else
-        {
-            useValuesFromHeuristic = false;
-            //notFeasibleG += 1;
-            //continue;
-        }
-
-        double ompEnd = omp_get_wtime();
-        double timeConst = ompEnd - ompStart;
-
+        // Loading of the input solution (checked with the model type given in the command line)
+        const bool feasibleInput = bin.checkFeasibility(&rotaSol, false, true);
         if constexpr(!RunIrace)
         {
-            std::printf("Extreme Point Heuristic: %d; Time: %.4f s\n", feasibleSolConst, timeConst);
             std::printf("Veic %d:\n", veic);
+            std::printf("Bin check (input solution): %d\n", feasibleInput);
         }
-
-        bool feasible = bin.checkFeasibility(&rota, false, true);
-
-        if constexpr(!RunIrace)
-            std::printf("Bin check: %d\n", feasible);
-        // std::printf("Plot:\n\n%s\n", bin.printPlot().c_str());
-
-        // continue;
 
         std::vector<Cuboid>   vetCuboids;
         Collections::IdVector stopIds;
 
         if(!bin.vazio())
-        {
-            convertVectorOfItensToVectorOfCuboids(
-                bin.vetItemId, vetCuboids, numItems, sol.vetRota[veic]);
-        }
+            convertVectorOfItensToVectorOfCuboids(bin.vetItemId, vetCuboids, numItems, rotaSol);
         else
-        {
-            convertVectorOfItensToVectorOfCuboids(
-                vetItems, vetCuboids, numItems, sol.vetRota[veic]);
-        }
+            convertVectorOfItensToVectorOfCuboids(vetItems, vetCuboids, numItems, rotaSol);
 
         if constexpr(!RunIrace)
         {
@@ -827,17 +703,17 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
             if(!dualFeasible)
                 std::printf("Dual Infeasible\n");
             else
-               std::printf("Dual feasible\n");
+                std::printf("Dual feasible\n");
         }
 
-        for(int i = 1; i < sol.vetRota[veic].numPos - 1; ++i)
-            stopIds.push_back(sol.vetRota[veic].vetRota[i]);
+        for(int i = 1; i < rotaSol.numPos - 1; ++i)
+            stopIds.push_back(rotaSol.vetRota[i]);
 
         InputParameters inputParam;
         inputParam.ContainerLoading.LoadingProblem.Variant =
             LoadingProblemParams::VariantType::AllConstraints;
         inputParam.SetLoadingFlags();
-//        inputParam.ContainerLoading.CPSolver.Threads = 4;   // CP models (modelType 0, 1, 2)
+        //        inputParam.ContainerLoading.CPSolver.Threads = 4;   // CP models (0, 1, 2)
 
         LoadingChecker loadingChecker(inputParam.ContainerLoading);
         Container      container((int)instanciaG.vetDimVeiculo[0],
@@ -845,394 +721,295 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
                                  (int)instanciaG.vetDimVeiculo[2],
                                  (int)instanciaG.maxPayload);
 
-        //
-        PackingType    lastType;
-        StatusOroloc3D statusOroc3D;
-        double         tempoCpu;
-
-        bool inputAxleWights = input.axleWights;
-
         double int_fk, int_fFA, int_fRA, int_fTA;
+        input.axleWights = true;
 
-        int n = 0;
-
-        // if(0 == 1)
+        // Solves model 0, 1 or 2 with the current input flags (some constraints removed) and
+        // checks the loading with the same flags. Returns FEASIBLE, INFEASIBLE, TIME_LIMIT or
+        // INFEASIBLE* (the loading failed the checker).
+        auto solveRelaxed = [&](int model, const Bin &binModel) -> std::string
         {
-            for(PackingType type : vetPackingType)
+            std::vector<Cuboid> cuboidsR = vetCuboids;   // the models change the cuboids
+            Rota                rotaR(rotaSol);
+            Bin                 binR;   // Bin cannot be copied: copiaBin
+            copiaBin(binModel, binR);
+            binR.reset();
+
+            if(model == 2)
             {
-                double ompStart = omp_get_wtime();
+                MultDropResult res = solveMultDrop(inputParam.ContainerLoading.CPSolver,
+                                                   container, cuboidsR, vetItems, numItems,
+                                                   rotaR, binR, input.cpSatTime);
+                if(res.status != LoadingStatus::FeasOpt)
+                    return res.status == LoadingStatus::Infeasible ? "INFEASIBLE" : "TIME_LIMIT";
+                return res.checkOk ? "FEASIBLE" : "INFEASIBLE*";
+            }
 
-                if(n == 0)
-                    input.axleWights = true;
-                else if(n == 1)
-                    input.axleWights = false;
+            std::vector<Array<int, 4>> arr;
+            VectorI                    sumAreas(numItems, 0), sumAreas2(numItems, 0);
+            double                     fk, fFA, fRA, fTA;
+            const LoadingStatus        st = loadingChecker.ConstraintProgrammingSolver(
+                PackingType::Complete, container, stopIds, cuboidsR, input.cpSatTime, arr, fk,
+                fFA, fRA, fTA, sumAreas);
+            if(st != LoadingStatus::FeasOpt)
+                return st == LoadingStatus::Infeasible ? "INFEASIBLE" : "TIME_LIMIT";
 
-                std::vector<Array<int, 4>> vetArray;
-                // input.modelType: 0 / 1 -> ContainerLoadingCP (one loading, checked at the
-                // beginning / at every stop); 2 -> ContainerLoadingCP_MultDrop (feasible at every
-                // stop, items can move between stops, minimize the movement); 3 -> the same
-                // model 2 as a MILP (Model2MILP, MathOpt + Gurobi)
-                LoadingStatus  status;
-                MultDropResult multDrop;
-                Model2MILP_NS::MILPResult milpRes;
-                double milpTime = -1.0;   // MILP build + check (wall time), modelType 3
-                bool   milpCheckOk = false;
-                if(input.modelType == 2)
+            for(int item = 0; item < (int)arr.size(); ++item)
+            {
+                binR.vetPosItem[item].set(arr[item][0], arr[item][1], arr[item][2]);
+                binR.vetRotacao[item] = (InstanceNS::Rotation)arr[item][3];
+                binR.vetItemId[item] = vetItems[item];
+                binR.numItens += 1;
+            }
+            binR.computeLoadingBalancing();
+            return binR.checkFeasibility(&rotaR, false, true, &sumAreas2) ? "FEASIBLE"
+                                                                         : "INFEASIBLE*";
+        };
+
+        for(int m = 0; m < numModels; ++m)
+        {
+            const int model = vetModels[m];
+            input.modelType = model;   // read by the CP model and by the checker
+
+            Bin  &binCp = vetSolModel[m].vetBin[veic];
+            Rota &rota = vetSolModel[m].vetRota[veic];
+            binCp.reset();
+            std::fill(vetSumAreasLeft.begin(), vetSumAreasLeft.end(), 0);
+            std::fill(vetSumAreasLeft2.begin(), vetSumAreasLeft2.end(), 0);
+
+            if constexpr(!RunIrace)
+                std::printf("\nModel %d, truck %d:\n", model, veic);
+
+            // Own copy of the cuboids: the CP models change them (BuildModel: pos -= 1)
+            std::vector<Cuboid> cuboidsM = vetCuboids;
+
+            std::vector<Array<int, 4>> vetArray;
+            LoadingStatus              status;
+            MultDropResult             multDrop;
+            Model2MILP_NS::MILPResult  milpRes;
+            bool                       milpCheckOk = false;
+            int                        milpMovedItems = 0;
+
+            const double ompStart = omp_get_wtime();
+
+            if(model == 2)
+            {
+                multDrop = solveMultDrop(inputParam.ContainerLoading.CPSolver, container,
+                                         cuboidsM, vetItems, numItems, rota, binCp,
+                                         input.cpSatTime);
+                status = multDrop.status;
+                vetArray = multDrop.vetPos0;
+            }
+            else if(model == 3)
+            {
+                // MILP of model 2 (MathOpt); its loading is checked at every stop.
+                const std::vector<Cuboid> &cuboidsPos1 = cuboidsM;   // pos 1-based
+                // Overlap areas linearized (binary expansion, pure MILP) by default;
+                // MILP_LINEAR=0: non-convex quadratic constraints (Gurobi NonConvex)
+                const char *lin = std::getenv("MILP_LINEAR");
+                const bool  linearProducts = !(lin && std::string(lin) == "0");
+                std::printf("Model2MILP: overlap areas %s\n",
+                            linearProducts ? "linear (binary expansion, MILP)"
+                                           : "quadratic (non-convex MIQCP)");
+                Model2MILP_NS::Model2MILP milp(container, cuboidsPos1, input.minSupportArea,
+                                              input.minLeftSupportArea, linearProducts);
+                // MILP_SOLVER=scip: SCIP instead of Gurobi (e.g. without a license)
+                if(const char *sv = std::getenv("MILP_SOLVER"); sv && std::string(sv) == "scip")
+                    milp.SetSolver(operations_research::math_opt::SolverType::kGscip);
+                milpRes = milp.Solve(input.cpSatTime,
+                                     inputParam.ContainerLoading.CPSolver.Threads,
+                                     true);   // solver log (Gurobi / SCIP)
+
+                if(milpRes.feasible)
                 {
-                    multDrop = solveMultDrop(inputParam.ContainerLoading.CPSolver, container,
-                                             vetCuboids, vetItems, numItems, rota, binCp,
-                                             input.cpSatTime);
-                    status = multDrop.status;
-                    vetArray = multDrop.vetPos0;
-                }
-                else if(milpCheck)
-                {
-                    // Mode 3: the MILP of model 2 (MathOpt); its loading is checked at every stop.
-                    const std::vector<Cuboid> &cuboidsPos1 = vetCuboids;   // pos 1-based
+                    std::vector<int> numOnBoard(milp.GetNumStops(), 0);
+                    for(const Cuboid &c : cuboidsPos1)
+                        for(int st = 0; st < c.pos; ++st)   // pos 1-based
+                            numOnBoard[st] += 1;
+
+                    long objective = 0;
+                    bool ok = checkLoadingAtStops(milpRes.vetPos, numOnBoard, vetItems, numItems,
+                                                  rota, binCp, objective, milpMovedItems);
+                    if(std::abs(objective - milpRes.objective) > 0.5)
                     {
-                        const double milpStart = omp_get_wtime();
-                        // Overlap areas linearized (binary expansion, pure MILP) by default;
-                        // MILP_LINEAR=0: non-convex quadratic constraints (Gurobi NonConvex)
-                        const char *lin = std::getenv("MILP_LINEAR");
-                        const bool  linearProducts = !(lin && std::string(lin) == "0");
-                        std::printf("Model2MILP: overlap areas %s\n",
-                                    linearProducts ? "linear (binary expansion, MILP)"
-                                                   : "quadratic (non-convex MIQCP)");
-                        Model2MILP_NS::Model2MILP milp(container, cuboidsPos1,
-                                                      input.minSupportArea,
-                                                      input.minLeftSupportArea,
-                                                      linearProducts);
-                        // MILP_SOLVER=scip: SCIP instead of Gurobi (e.g. without a license)
-                        if(const char *sv = std::getenv("MILP_SOLVER"); sv && std::string(sv) == "scip")
-                            milp.SetSolver(operations_research::math_opt::SolverType::kGscip);
-                        // Model file (e.g. for another Gurobi version): <output>/MILP_<inst>_<truck>
-                        // milp.ExportModel(std::format("{}/MILP_{}_{}.lp", input.strOutputFolder,
-                        //                              input.strInst, veic));
-                        milpRes = milp.Solve(input.cpSatTime,
-                                             inputParam.ContainerLoading.CPSolver.Threads,
-                                             true);   // solver log (Gurobi / SCIP)
-                        milpTime = omp_get_wtime() - milpStart;
-
-                        int movedItems = 0;
-                        if(milpRes.feasible)
-                        {
-                            std::vector<int> numOnBoard(milp.GetNumStops(), 0);
-                            for(const Cuboid &c : cuboidsPos1)
-                                for(int st = 0; st < c.pos; ++st)   // pos 1-based
-                                    numOnBoard[st] += 1;
-
-                            long objective = 0;
-                            bool ok = checkLoadingAtStops(milpRes.vetPos, numOnBoard, vetItems,
-                                                          numItems, rota, binCp, objective,
-                                                          movedItems);
-                            if(std::abs(objective - milpRes.objective) > 0.5)
-                            {
-                                std::printf("  ERROR: MILP objective %.1f, recomputed %ld\n",
-                                            milpRes.objective, objective);
-                                ok = false;
-                            }
-                            if(!ok)
-                                milpRes.status += "_CHECK_ERROR";
-                            milpCheckOk = ok;
-                            vetArray = milpRes.vetPos[0];   // loading at stop 0
-                        }
-
-                        std::printf("MILP model 2 (%d stops): %s, objective %.1f, bound %.1f, "
-                                    "moved items %d, time %.2f s (solve %.2f s)\n",
-                                    milp.GetNumStops(), milpRes.status.c_str(), milpRes.objective,
-                                    milpRes.bound, movedItems, milpTime, milpRes.time);
+                        std::printf("  ERROR: MILP objective %.1f, recomputed %ld\n",
+                                    milpRes.objective, objective);
+                        ok = false;
                     }
-                    status = milpRes.feasible     ? LoadingStatus::FeasOpt
-                             : milpRes.infeasible ? LoadingStatus::Infeasible
-                                                  : LoadingStatus::Unknown;
+                    if(!ok)
+                        milpRes.status += "_CHECK_ERROR";
+                    milpCheckOk = ok;
+                    vetArray = milpRes.vetPos[0];   // loading at stop 0
+                }
+
+                std::printf("MILP model 2 (%d stops): %s, objective %.1f, bound %.1f, "
+                            "moved items %d, solve %.2f s\n",
+                            milp.GetNumStops(), milpRes.status.c_str(), milpRes.objective,
+                            milpRes.bound, milpMovedItems, milpRes.time);
+
+                status = milpRes.feasible     ? LoadingStatus::FeasOpt
+                         : milpRes.infeasible ? LoadingStatus::Infeasible
+                                              : LoadingStatus::Unknown;
+            }
+            else
+            {
+                status = loadingChecker.ConstraintProgrammingSolver(
+                    PackingType::Complete, container, stopIds, cuboidsM, input.cpSatTime,
+                    vetArray, int_fk, int_fFA, int_fRA, int_fTA, vetSumAreasLeft);
+            }
+
+            const double tempoCpu = omp_get_wtime() - ompStart;
+
+            std::string strStatus;
+            if(status != LoadingStatus::FeasOpt)
+            {
+                strStatus = status == LoadingStatus::Infeasible ? "INFEASIBLE" : "TIME_LIMIT";
+                binCp.reset();
+            }
+            else
+            {
+                binCp.numItens = 0;
+                for(int item = 0; item < (int)vetArray.size(); ++item)
+                {
+                    const Array<int, 4> &array = vetArray[item];
+                    binCp.vetPosItem[item].set(array[0], array[1], array[2]);
+                    binCp.vetRotacao[item] = (InstanceNS::Rotation)array[3];
+                    binCp.vetItemId[item] = vetItems[item];
+                    binCp.numItens += 1;
+                }
+                binCp.computeLoadingBalancing();
+
+                // Models 2 and 3: every stop was already checked (binCp = loading at stop 0)
+                const bool feasible =
+                    model == 2   ? multDrop.checkOk
+                    : model == 3 ? milpCheckOk
+                                 : binCp.checkFeasibility(&rota, false, true, &vetSumAreasLeft2);
+                if(feasible)
+                {
+                    strStatus = "FEASIBLE";
+                    vetNumFeasible[m] += 1;
                 }
                 else
                 {
-                    status = loadingChecker.ConstraintProgrammingSolver(
-                        type, container, stopIds, vetCuboids, input.cpSatTime, vetArray,
-                        int_fk, int_fFA, int_fRA, int_fTA, vetSumAreasLeft);
-                }
-
-                // std::printf("END CP\n");
-
-                double ompEnd = omp_get_wtime();
-
-                tempoCpu = ompEnd - ompStart;
-
-                if constexpr(!RunIrace)
-                    std::printf("\t%2.f S; ", tempoCpu);
-
-                lastType = type;
-
-                bool doBreak = false;
-
-                if(status != LoadingStatus::FeasOpt)
-                {
-                    // std::printf("Error in ConstraintProgrammingSolver: ");
-                    if(status == LoadingStatus::Infeasible)
-                    {
-                        if constexpr(!RunIrace)
-                            std::printf("INFEASIBLE\n");
-                        statusOroc3D = INFEASIBLE;
-                        output += "INFEASIBLE; ";
-                        // break;
-                    }
-                    else
-                    {
-                        if constexpr(!RunIrace)
-                            std::printf("Time Limit\n");
-                        statusOroc3D = TIME_LIMIT;
-                        output += "TIME_LIMIT; ";
-                    }
-
+                    strStatus = "INFEASIBLE*";   // the model's loading failed the checker
                     binCp.reset();
                 }
-                else
+            }
+
+            if(model == 0 && strStatus != "FEASIBLE")
+                notFeasibleG += 1;
+
+            // Proven infeasible: remove one constraint at a time, then (if none works) pairs.
+            if(!RunIrace && strStatus == "INFEASIBLE" && model <= 2)
+            {
+                std::vector<int> vetOn;   // active constraints
+                for(int k = 0; k < (int)vetConstraints.size(); ++k)
+                    if(*vetConstraints[k].flag)
+                        vetOn.push_back(k);
+
+                const double relaxStart = omp_get_wtime();
+                int          numTried = 0;
+                auto         tryWithout = [&](const std::vector<int> &vetRemove) -> bool
                 {
-                    if constexpr(!RunIrace)
-                        std::printf("Loading was successful!\n");
-
-                    statusOroc3D = FEASIBLE;
-                    doBreak = true;
-                    if(n == 0)
+                    std::string name;
+                    for(int k : vetRemove)
                     {
-                        numCompleteFeasible += 1;
-                        int item = 0;
-                        binCp.numItens = 0;
-                        for(Array<int, 4> &array : vetArray)
-                        {
-                            binCp.vetPosItem[item].set(array[0], array[1], array[2]);
-                            binCp.vetRotacao[item] = (InstanceNS::Rotation)array[3];
-                            binCp.vetItemId[item] = vetItems[item];
-
-                            // std::printf("item(%d), %d: %d, %d, %d\n", vetItems[item], item,
-                            // array[0], array[1], array[2]);
-
-                            item += 1;
-                            binCp.numItens += 1;
-                        }
-
-                        // std::printf("Plot:\n\n%s\n", binCp.printPlot().c_str());
-
-                        binCp.computeLoadingBalancing();
-                        // std::printf("\n\n");
-
-                        // std::printf("\n\n");
+                        *vetConstraints[k].flag = false;
+                        name += (name.empty() ? "" : "+") + std::string(vetConstraints[k].name);
                     }
+                    const double      t0 = omp_get_wtime();
+                    const std::string st = solveRelaxed(model, binCp);
+                    for(int k : vetRemove)
+                        *vetConstraints[k].flag = true;
+                    numTried += 1;
+                    std::printf("Model %d without %s: %s, %.2f s\n", model, name.c_str(),
+                                st.c_str(), omp_get_wtime() - t0);
+                    return st == "FEASIBLE";
+                };
 
-                    // std::cout<<binCp.printPlot()<<"\n**********\n\n";
+                std::vector<std::string> vetFeasibleWithout;
+                for(int k : vetOn)
+                    if(tryWithout({k}))
+                        vetFeasibleWithout.push_back(vetConstraints[k].name);
 
-                    double fk, fFA, fRA, fTA;
-                    semiTrailer.checkAxleWeights(binCp, false, &fk, &fFA, &fRA, &fTA);
-
-                    double tol = 2;
-
-                    bool error = false;
-
-                    /*
-                    if(abs(int_fk - fk) >= tol)
-                    {
-                        std::printf("Error in FK, computed: %.1f, model: %.1f\n", fk, int_fk);
-                        error = true;
-                    }
-
-                    if(abs(int_fFA - fFA) >= tol)
-                    {
-                        std::printf("Error in FA, computed: %.1f, model: %.1f\n", fFA, int_fFA);
-                        error = true;
-                    }
-
-                    if(abs(int_fRA - fRA) >= tol)
-                    {
-                        std::printf("Error in FRA, computed: %.1f, model: %.1f\n", fRA, int_fRA);
-                        error = true;
-                    }
-
-                    if(abs(int_fTA - fTA) >= tol)
-                    {
-                        std::printf("Error in FTA, computed: %.1f, model: %.1f\n", fTA, int_fTA);
-                        error = true;
-                    }
-                    */
-                    if(error)
-                    {
-                        std::printf("\nError in F\n");
-                        PRINT_THROW();
-                    }
-
-                    // std::printf("axleWights consistency check disable!\n");
-
-                    // binCp.numItens = numItems;
-                    // std::printf("CP:\n");
-
-                    // Model 2: every stop was checked in solveMultDrop (binCp = loading at stop 0)
-                    const bool cpFeasible =
-                        input.modelType == 2 ? multDrop.checkOk
-                        : milpCheck          ? milpCheckOk
-                                             : binCp.checkFeasibility(&rota, false, true, &vetSumAreasLeft2);
-                    if(cpFeasible)
-                    {
-                        if(useValuesFromHeuristic)
-                            std::cout << vetSumAreasLeft << "\n" << vetSumAreasLeft2 << "\n\n";
-
-                        if(useValuesFromHeuristic)
-                        {
-                            for(int i = 0; i < numItems; ++i)
-                            {
-                                if(std::abs(vetSumAreasLeft2[i] - vetSumAreasLeft[i]) > 2)
-                                {
-                                    std::printf("Erro, sumAreasLeft from model and the checker "
-                                                "are differents, Model: %d; Checker: %d\n\n",
-                                                vetSumAreasLeft[i],
-                                                vetSumAreasLeft2[i]);
-                                    PRINT_THROW();
-                                }
-                            }
-
-                            // std::cout<<vetSumAreasLeft<<"\n"<<vetSumAreasLeft2<<"\n\n";
-                        }
-
-                        // std::printf("compactness consistency check disable!\n");
-                        // semiTrailer.checkAxleWeights(binCp, true);
-
-                        // std::cout<<"Plot:\n"<<binCp.printPlot()<<"\n**********\n\n";
-                        // std::cout<<"Plot: \n"<<bin2.printPlot()<<"\n##########\n\n";
-                        output += "FEASIBLE; ";
-
-                        if(useValuesFromHeuristic)
-                        {
-                            std::string strError;
-                            if(!binCp.isEqual(bin2, &strError))
-                            {
-                                std::printf("Error: %s\n", strError.c_str());
-                                std::printf("binCp: %s\n",
-                                            printVet(binCp.vetItemId, binCp.numItens).c_str());
-
-                                printVet(binCp.vetItemId, binCp.numItens);
-                                PRINT_THROW();
-                            }
-                        }
-                    }
-                    else
-                    {
-                        // semiTrailer.checkAxleWeights(binCp, true);
-                        if constexpr(!RunIrace)
-                            std::printf("CP INFEASIBLE\n");
-
-                        // std::cout << binCp.printPlot()
-                        //           << "\n***********************\n***********************\n\n";
-
-                        output += "INFEASIBLE*; ";
-                        binCp.reset();
-                    }
-
-                    // std::printf("Plot: %s\n", binCp.printPlot().c_str());
+                if(vetFeasibleWithout.empty())
+                {
+                    for(int a = 0; a < (int)vetOn.size(); ++a)
+                        for(int b = a + 1; b < (int)vetOn.size(); ++b)
+                            if(tryWithout({vetOn[a], vetOn[b]}))
+                                vetFeasibleWithout.push_back(
+                                    std::string(vetConstraints[vetOn[a]].name) + "+" +
+                                    vetConstraints[vetOn[b]].name);
                 }
 
-                output += std::format("{:.4f}; ", tempoCpu);
-                // ModelObjective, ModelLB, ModelUB: movement of the items between stops (model 2
-                // only). UB = best solution found (= objective), LB = CP-SAT bound (also without a
-                // solution, at the time limit); "-" when not available.
-                if(input.modelType == 2 && status == LoadingStatus::FeasOpt)
-                    output += std::format("{:.0f}; {:.0f}; {:.0f}; ", multDrop.objective,
-                                          multDrop.bound, multDrop.objective);
-                else if(input.modelType == 2 && status == LoadingStatus::Unknown)
-                    output += std::format("-; {:.0f}; -; ", multDrop.bound);
-                else
-                    output += "-; -; -; ";
-                // MILP_Status; MILP_Objective; MILP_Bound; MILP_Time: MILP check of the model-1
-                // loading (modelType 3, time = build + check); "-" when not run
-                if(milpTime >= 0.0)
-                    output += std::format("{}; {}; {}; {:.4f}; ", milpRes.status,
-                                          milpRes.feasible ? std::format("{:.0f}", milpRes.objective) : "-",
-                                          milpRes.feasible ? std::format("{:.0f}", milpRes.bound) : "-",
-                                          milpTime);
-                else
-                    output += "-; -; -; -; ";
-                if(input.modelType == 2 && !RunIrace)
-                    std::printf("Model 2: objective %.0f, bound %.0f, moved items %d\n",
-                                multDrop.objective, multDrop.bound, multDrop.movedItems);
+                std::string strWithout;
+                for(const std::string &str : vetFeasibleWithout)
+                    strWithout += (strWithout.empty() ? "" : " | ") + str;
+                if(strWithout.empty())
+                    strWithout = "NONE";
 
-                // EXIT_PRINT();
-
-                if(doBreak)
-                    break;
-
-                n += 1;
-                if(n >= 2)
-                    break;
+                appendToFile(infeasibleFile,
+                             std::format("{}; {}; {}; {}; {:.4f}", truckPrefix, model, strWithout,
+                                         numTried, omp_get_wtime() - relaxStart));
             }
+
+            // Objective; LB; UB; MovedItems: movement of the items between stops (models 2 and
+            // 3). UB = best solution found (= objective), LB = solver bound (also without a
+            // solution, at the time limit); "-" when not available.
+            std::string strObj = "-; -; -; -";   // models 0 and 1: not written
+            if(model == 2 && status == LoadingStatus::FeasOpt)
+                strObj = std::format("{:.0f}; {:.0f}; {:.0f}; {}", multDrop.objective,
+                                     multDrop.bound, multDrop.objective, multDrop.movedItems);
+            else if(model == 2 && status == LoadingStatus::Unknown)
+                strObj = std::format("-; {:.0f}; -; -", multDrop.bound);
+            else if(model == 3 && milpRes.feasible)
+                strObj = std::format("{:.0f}; {:.0f}; {:.0f}; {}", milpRes.objective,
+                                     milpRes.bound, milpRes.objective, milpMovedItems);
+
+            output += std::format("; {}; {:.4f}", strStatus, tempoCpu);
+            if(model >= 2)
+                output += "; " + strObj;
+
+            if constexpr(!RunIrace)
+                std::printf("Model %d: %s, %.2f s\n", model, strStatus.c_str(), tempoCpu);
         }
-
-        input.axleWights = inputAxleWights;
-        // if(n == 0)
-        //     output += "NO_RUN; Inf; ";
-
-        /*
-        switch (lastType)
-        {
-        case PackingType::Complete:
-            output += "NO_RUN; Inf; NO_RUN; Inf";
-            break;
-
-        case PackingType::NoSupport:
-            output += "NO_RUN; Inf";
-        default:
-            break;
-        }
-        */
-
-        // output += std::format("{:.1f}; {}; {}", tempoCpu,
-        // mapPackingTypeToString[lastType], mapStatusOroloc3D_ToString[statusOroc3D]);
-
-        if(feasibleSolConst)
-            output += std::format("FEASIBLE; {:.4f}; ", timeConst);
-        else
-            output += std::format("TIME_LIMIT; {:.4f}; ", timeConst);
-
-        if(true) // GA disabled
-            output += "NO_RUN; 0.0000 ";
-        else if(resultRandKey)
-            output += std::format("FEASIBLE; {:.4f} ", timeGA);
-        else
-            output += std::format("TIME_LIMIT; {:.4f} ", timeGA);
 
         if constexpr(!RunIrace)
         {
             std::cout << output << "\n";
-            appendToFile(input.strOutputFolder+"/oroloc3D.csv", output);
-
-            std::printf("\n\n*************************************\n\n");
+            appendToFile(summaryFile, output);
         }
-        // PRINT_DEBUGG("", "");
 
-        // break;
-        // PRINT_THROW();
+        input.modelType = modelTypeSave;
+        input.axleWights = inputAxleWights;
+
+        if constexpr(!RunIrace)
+            std::printf("\n\n*************************************\n\n");
     }
 
     if constexpr(!RunIrace)
     {
-        writeSoltionOroloc2(solCp, "model");
-        writeSoltionOroloc2(solHeur, "brkga");
+        std::filesystem::create_directories(input.strOutputFolder + "/CSV");
+        for(int m = 0; m < numModels; ++m)
+        {
+            const int model = vetModels[m];
+            writeSoltionOroloc2(vetSolModel[m], std::format("model{}", model));
 
-               //std::cout<<solHeur.printSol()<<"\n\n";
-        std::string strSolHeur = solHeur.printSol();
-        std::string strModel = solCp.printSol();
+            const std::string dir = std::format("{}/Plot/Model{}", input.strOutputFolder, model);
+            std::filesystem::create_directories(dir);
+            writeToFile(vetSolModel[m].printSol(), dir + "/" + input.strInst + ".txt");
 
-        writeToFile(strSolHeur, input.strOutputFolder+"/Plot/Heuristic/"+input.strInst+".txt");
-        writeToFile(strModel,   input.strOutputFolder+"/Plot/Model/"+input.strInst+".txt");
-        //writeToFile(std::to_string(notFeasibleG)+"\n", input.outputIrace);
+            std::printf("Model %d: %d of %d trucks feasible\n", model, vetNumFeasible[m],
+                        numTrucks);
+        }
     }
     else
     {
-        // Integer part: infeasible vehicles. Fraction in [0,1): how close the failed ones got.
-        const double cost = notFeasibleG +
-                            (notFeasibleG > 0 ? sumResidualFailed / notFeasibleG : 0.0);
+        // irace: number of trucks without a feasible loading in model 0
         char buf[64];
-        std::snprintf(buf, sizeof(buf), "%.6f\n", cost);
+        std::snprintf(buf, sizeof(buf), "%.6f\n", (double)notFeasibleG);
         writeToFile(buf, input.outputIrace);
     }
-
 }
 
 void TesteOroloc3D_NS::readSolOroloc3D_2(SolucaoNS::Solucao &sol)
@@ -1347,6 +1124,7 @@ void TesteOroloc3D_NS::readSolOroloc3D_3(SolucaoNS::Solucao &sol)
     // std::printf("trash: %s\n", trash.c_str());
 
     int lineNum = 0;
+    int numUnassigned = 0;   // V2 files: items not loaded in any truck (truck_id = -1)
     int item_id, order_id, truck_id, unload, x, y, z, rot;
 
     std::set<int>         setItems;
@@ -1366,6 +1144,21 @@ void TesteOroloc3D_NS::readSolOroloc3D_3(SolucaoNS::Solucao &sol)
 
         std::stringstream ss(line);
         ss >> item_id >> order_id >> truck_id >> unload >> x >> y >> z >> rot;
+
+        // V2 (TrasnforSolutionV2): an item that is not loaded has truck_id = -1 and every
+        // other field -1. Skip it; V1 files (TrasnforSolution) have no such line.
+        if(truck_id == -1)
+        {
+            numUnassigned += 1;
+            continue;
+        }
+
+        if(truck_id < 1 || truck_id > (int)sol.vetRota.size())
+        {
+            std::printf("Error, truck_id(%d) out of range [1, %d], item_id(%d)\n",
+                        truck_id, (int)sol.vetRota.size(), item_id);
+            PRINT_THROW();
+        }
 
         if(setItems.contains(instanciaG.mapItem_IdItem[item_id]))
         {
@@ -1405,6 +1198,10 @@ void TesteOroloc3D_NS::readSolOroloc3D_3(SolucaoNS::Solucao &sol)
 
         lineNum += 1;
     }
+
+    if(numUnassigned > 0)
+        std::printf("%d items not loaded (truck_id = -1), skipped; %d items read\n",
+                    numUnassigned, lineNum);
 
     sol.distTotal = 0.0;
 

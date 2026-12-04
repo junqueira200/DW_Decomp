@@ -28,7 +28,25 @@ inline bool      PrintIterInfoG = false;
 // Rank-1 cuts: the NgHotCustomersG customers in S of the most loaded cuts go into every
 // ng-set, each replacing the farthest non-hot customer, so |N(i)| stays NgSetSize
 // (setRank1Cuts, before each pricing call). 0 = off. C API: setNgHotCustomers(k).
-inline int       NgHotCustomersG = 4;
+inline int       NgHotCustomersG = 0;   // 4 until 2026-12-04 (no gain with ng-set size 4)
+// 0: global top-k customers in every ng-set; 1: per customer i, the k customers sharing the
+// most cuts with i; 2: each of the top-k hot customers h goes into N(j) for j in its base
+// ng-set N(h); 3: clique, each hot customer gets the other k-1 hot customers in its N(h)
+// (C API: setNgHotMode).
+inline int       NgHotModeG      = 0;
+// true: each added customer replaces the farthest one of N(i) (|N(i)| fixed); false: only
+// added, N(i) grows (C API: setNgHotSwap).
+inline bool      NgHotSwapG      = true;
+// ng-sets from the arc reduced costs of each pricing call (solveSpprc): 0 = off (distance
+// ng-sets), 1: N(j) = NgSetSizeG customers i with the smallest rc(j,i), 2: smallest
+// rc(j,i) + rc(i,j). C API: setNgRcMode.
+inline int       NgRcModeG       = 0;
+// Dynamic ng-sets (Roberti & Mingozzi): addNgMembers never makes an ng-set larger than this.
+// C API: setNgMaxSize.
+inline int       NgMaxSizeG      = 8;
+// true: addNgMembers on a full ng-set replaces its farthest original member (size fixed).
+// C API: setNgAugSwap.
+inline bool      NgAugSwapG      = false;
 inline bool      PrintNgHotG     = true;   // prints the customers when they change
 // The hot customers change at most once every NgHotMinItersG pricing calls (CG iterations).
 inline int       NgHotMinItersG  = 10;
@@ -37,7 +55,7 @@ constexpr int       NumMaxResources 	= 2;
 constexpr int       NumMaxRoute 		= 100;
 constexpr int       NumMaxCust 			= 128; // 100; 128 uses the same 2 words of bitset<>
 constexpr int       MaxActiveCuts 		= 256;
-constexpr int       NgSetSize 			= 8;
+constexpr int       NgSetSize 			= 4;   // 8 until 2026-12-04 (size 4: E-n101-k8 tree 247 s vs 494 s)
 constexpr int       NumBuckets 			= 10;
 constexpr int       vetPtrLabelSize 	= 10;
 constexpr bool      NullFlush 			= false;
@@ -51,6 +69,8 @@ constexpr bool      SortLabels 			= false;
 // lower buckets, with the best reduced cost per row (vetMatClosedCBest) to stop early.)
 // TEMP test: false = extended labels are not kept in closed buckets and never checked.
 constexpr bool      UseClosedBuckets 	= true;
+// ng-set size used when the ng-sets are built (setVrpLabelingSubProb). C API: setNgSetSize.
+inline int          NgSetSizeG          = NgSetSize;
 
 // NOT USED since 2026-11-17 (removed from funcStop: the heuristic now stops only at
 // HeurMaxSolSubProb columns). Kept for reference.

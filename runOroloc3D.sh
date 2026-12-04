@@ -9,19 +9,17 @@ fi
 cp -r build2 $1
 mkdir $1/CSV
 mkdir $1/Plot
-mkdir $1/Plot/Heuristic
-mkdir $1/Plot/Model
 EXEC=$1/build2/2L_SDVRP_MILP_Main/2L_SDVRP_MILP_Main
 #echo $EXECC
-CURRENT_DATE=$(date)
-echo "# Created at: $CURRENT_DATE" > "$1/oroloc3D.csv"
-echo "Inst; Seed; TruckId; NumberOfItems; ModelStatus; ModelTime; ModelObjective; ModelLB; ModelUB; MILP_Status; MILP_Objective; MILP_Bound; MILP_Time; ExtremePoitsHeurStatus; ExtremePoitsHeurTime; GA_Status; GA_Time" >> "$1/oroloc3D.csv"
+# Every truck runs the CP models 0, 1 and 2. The program writes, per model m,
+#   $1/CSV/<inst>_model<m>.csv and $1/Plot/Model<m>/<inst>.txt; $1/oroloc3D.csv has one line
+#   per truck with every model (header included).  Add --modelType 3 to also run the MILP of model 2 (Gurobi).
 
 #CONFIG="--compactness 0.8 --axleWeights 0.37 --support 0.12 --lifo 0.53 --itemsNotPacked 0.62 --loadBalancing 0.92 --gaDiscard 0.15 --gaElite 0.18 --gaIslands 4 --gaMigrInterval 72 --gaMigtRate 0.02 --gaInherit 0.72"
 
 #CONFIG="--compactness 0.02 --axleWeights 0.23 --support 0.57 --lifo 0.02 --itemsNotPacked 1.31 --loadBalancing 0.02 --gaDiscard 0.12 --gaElite 0.2 --gaIslands 1"
 
-CONFIG="--compactness 0.06 --axleWeights 1.19 --support 7.6 --lifo 2.4 --itemsNotPacked 100.0 --loadBalancing 0.6 --gaDiscard 0.3 --gaElite 0.26 --gaIslands 4 --gaMigrInterval 38 --gaMigtRate 0.02 --gaInherit 0.69 --gaSoftGroup 1.52 --modelType 3"
+CONFIG="--compactness 0.06 --axleWeights 1.19 --support 7.6 --lifo 2.4 --itemsNotPacked 100.0 --loadBalancing 0.6 --gaDiscard 0.3 --gaElite 0.26 --gaIslands 4 --gaMigrInterval 38 --gaMigtRate 0.02 --gaInherit 0.69 --gaSoftGroup 1.52"
 
 ./$EXEC -i TransforData/Instances/S10_240T.txt --solOroloc3D_2 TransforData/TrasnforSolution/S10_240T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
 ./$EXEC -i TransforData/Instances/S20_288T.txt --solOroloc3D_2 TransforData/TrasnforSolution/S20_288T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG

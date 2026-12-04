@@ -54,9 +54,11 @@ class SemiTrailer : public AxleData
     double computeMaxF() const;
 
     int wheelBase = 379; // WB in cm
-    int maxMassFrontAxle = 8400;
-    int maxMassRearAxle = 12075;
-    int maxMassTrailerAxle = 24120;
+
+    int maxMassFrontAxle   = 8000;  // 8400
+    int maxMassRearAxle    = 11500; // 12075
+    int maxMassTrailerAxle = 24000; // 24120
+
     int distanceKingpinRearAxle =
         56; // The distance between the kingpin and the rear axle (l_K|RA) in cm
     int distanceKingpinTrailerAxle =

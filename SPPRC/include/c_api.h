@@ -31,6 +31,20 @@ extern "C"
     void setVrpLabelingSubProb();
     // Rank-1 cuts: number of most-cut customers added to every ng-set (0 = off).
     void setNgHotCustomers(int k);
+    // 0: the k most-cut customers go into every ng-set; 1: N(i) gets the k customers that
+    // share the most cuts with i (pair counts).
+    void setNgHotMode(int mode);
+    // ng-sets from the arc reduced costs of each pricing call: 0 off, 1 rc(j,i), 2 rc(j,i)+rc(i,j).
+    void setNgRcMode(int mode);
+    // Dynamic ng-sets: adds members[p] to N(owners[p]) (up to NgMaxSizeG); returns the number added.
+    int addNgMembers(int num, const int* owners, const int* members);
+    void setNgMaxSize(int size);
+    // 1: addNgMembers on a full ng-set replaces its farthest original member.
+    void setNgAugSwap(int swap);
+    // ng-set size used by setVrpLabelingSubProb (call before it; default NgSetSize = 4).
+    void setNgSetSize(int size);
+    // 1: added customers replace the farthest of N(i) (default); 0: only added (N(i) grows).
+    void setNgHotSwap(int swap);
     // Minimum number of pricing calls between two changes of the hot customers.
     void setNgHotMinIters(int it);
     // Current ng-set of node i (written to custsOut, NumMaxCust entries); returns its size.

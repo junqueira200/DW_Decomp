@@ -181,6 +181,7 @@ include(joinpath(@__DIR__, "CplexSync.jl"))      # batch deletion when syncing w
 include(joinpath(@__DIR__, "CutInsert.jl"))      # faster cut coefficients on the columns
 include(joinpath(@__DIR__, "Timers.jl"))         # extra sections in Coluna's timer table (@ctime)
 include(joinpath(@__DIR__, "Rank1Cuts.jl"))      # rank-1 (subset-row) cuts, non-robust
+include(joinpath(@__DIR__, "NgAugment.jl"))      # dynamic ng-sets (NG_AUGMENT=1)
 include(joinpath(@__DIR__, "EdgeBranching.jl"))  # branching on edges x_ij + x_ji
 
 # Same column generation everywhere (tree nodes and strong branching).
@@ -305,6 +306,7 @@ function createModel(inst::CvrpData; primalBound::Float64 = Inf)
     cutInsertReset!()              # CutInsert.jl
     fill!(removedArcs, false)
     rank1Reset!()                  # Rank1Cuts.jl
+    ngAugmentReset!()              # NgAugment.jl
 
     # Rounded capacity cuts (CVRPSEP), separated after column generation at each node.
     capCutManager[] = CutManager()
@@ -327,6 +329,7 @@ function createModel(inst::CvrpData; primalBound::Float64 = Inf)
     cplexSyncPrint()
     cutInsertPrint()
     rank1Print()
+    ngAugmentPrint()
 
 end
 
@@ -334,6 +337,9 @@ end
 # CVRPSEP numbering: depot = 1, customers = 2..n  (ours: depot = 0, customers = 1..n-1).
 function capacityCutCallback(cbdata, model, x, inst)
     n = inst.n
+
+    # Dynamic ng-sets (NgAugment.jl): cycles of the LP routes enlarge the ng-sets.
+    nAug = @ctime "ng augmentation" ngAugment!(cbdata, n)
 
     # Stop rule (Rank1Cuts.jl): no more cuts of any kind at this node when the pricing
     # got too slow or the root bound tails off -> Coluna ends the cut rounds.
@@ -371,7 +377,15 @@ function capacityCutCallback(cbdata, model, x, inst)
 
     # Rank-1 cuts (Rank1Cuts.jl)
     if numCuts == 0 || !R1OnlyIfNoCapCuts
-        @ctime "rank-1 separation" r1Separate(cbdata, model, n)
+        numCuts += @ctime "rank-1 separation" r1Separate(cbdata, model, n)
+    end
+
+    # The ng-sets changed but no cut was added: Coluna would end the cut loop, so add a
+    # redundant row (copy of numVeicles) to run column generation again (root only).
+    if nAug > 0 && numCuts == 0 && ngAugmentForceRound()
+        MOI.submit(model, MOI.UserCut(cbdata),
+                   @build_constraint(sum(x[1, (0, i)] for i in inst.customers) <= inst.numberOfVehicles))
+        ngAugStats[4] += 1
     end
     return
 end

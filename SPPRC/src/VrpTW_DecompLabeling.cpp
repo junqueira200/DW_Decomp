@@ -140,7 +140,7 @@ VrpTW_DecompLabelingNS::VrpLabelingSubProb::VrpLabelingSubProb(
         vetVetResBound(i, 1) = bound1;
     }
 
-    ngSet = NgSet(instVrpTw->numClientes + 1, NgSetSize);
+    ngSet = NgSet(instVrpTw->numClientes + 1, NgSetSizeG);
     ngSet.setNgSets(instVrpTw->matDist);
     ngSet.active = true;
 }

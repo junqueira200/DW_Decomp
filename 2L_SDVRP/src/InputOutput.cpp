@@ -82,9 +82,9 @@ void ParseInputNS::parseInput(int argc, const char *argv[])
                 "Parameter D to compute balanced Loading",
                 cxxopts::value<double>(input.balancedLoadingD))(
                 "modelType",
-                "0 to valid only in the beginning; 1 to valid at every stop,"
-                " 2 to valid at every stop with change in positions;"
-                " 3 model 2 as a MILP (MathOpt + Gurobi)",
+                "Checker / CP model type (0 valid only in the beginning; 1 valid at every stop;"
+                " 2 valid at every stop with change in positions). oroloc3D_2 runs the models"
+                " 0, 1 and 2 on every truck; 3 also runs model 2 as a MILP (MathOpt + Gurobi)",
                 cxxopts::value<int>(input.modelType))(
                 "strOutputFolder",
                 "",
