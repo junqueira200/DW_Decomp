@@ -21,14 +21,14 @@ EXEC=$1/build2/2L_SDVRP_MILP_Main/2L_SDVRP_MILP_Main
 
 CONFIG="--compactness 0.06 --axleWeights 1.19 --support 7.6 --lifo 2.4 --itemsNotPacked 100.0 --loadBalancing 0.6 --gaDiscard 0.3 --gaElite 0.26 --gaIslands 4 --gaMigrInterval 38 --gaMigtRate 0.02 --gaInherit 0.69 --gaSoftGroup 1.52"
 
-./$EXEC -i TransforData/Instances/S10_240T.txt --solOroloc3D_2 TransforData/TrasnforSolution/S10_240T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
-./$EXEC -i TransforData/Instances/S20_288T.txt --solOroloc3D_2 TransforData/TrasnforSolution/S20_288T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
-./$EXEC -i TransforData/Instances/S30_288T.txt --solOroloc3D_2 TransforData/TrasnforSolution/S30_288T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
-./$EXEC -i TransforData/Instances/S40_336T.txt --solOroloc3D_2 TransforData/TrasnforSolution/S40_336T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
-./$EXEC -i TransforData/Instances/S50_360T.txt --solOroloc3D_2 TransforData/TrasnforSolution/S50_360T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
-./$EXEC -i TransforData/Instances/S60_360T.txt --solOroloc3D_2 TransforData/TrasnforSolution/S60_360T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
-./$EXEC -i TransforData/Instances/S70_384T.txt --solOroloc3D_2 TransforData/TrasnforSolution/S70_384T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
-./$EXEC -i TransforData/Instances/S80_408T.txt --solOroloc3D_2 TransforData/TrasnforSolution/S80_408T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
-./$EXEC -i TransforData/Instances/S90_432T.txt --solOroloc3D_2 TransforData/TrasnforSolution/S90_432T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
-./$EXEC -i TransforData/Instances/S96_456T.txt --solOroloc3D_2 TransforData/TrasnforSolution/S96_456T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
-./$EXEC -i TransforData/Instances/S99_480T.txt --solOroloc3D_2 TransforData/TrasnforSolution/S99_480T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
+./$EXEC -i TransforData/InstancesV2/S10_240T.txt --solOroloc3D_2 TransforData/TrasnforSolutionV2/S10_240T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
+./$EXEC -i TransforData/InstancesV2/S20_288T.txt --solOroloc3D_2 TransforData/TrasnforSolutionV2/S20_288T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
+./$EXEC -i TransforData/InstancesV2/S30_288T.txt --solOroloc3D_2 TransforData/TrasnforSolutionV2/S30_288T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
+./$EXEC -i TransforData/InstancesV2/S40_336T.txt --solOroloc3D_2 TransforData/TrasnforSolutionV2/S40_336T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
+./$EXEC -i TransforData/InstancesV2/S50_360T.txt --solOroloc3D_2 TransforData/TrasnforSolutionV2/S50_360T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
+./$EXEC -i TransforData/InstancesV2/S60_360T.txt --solOroloc3D_2 TransforData/TrasnforSolutionV2/S60_360T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
+./$EXEC -i TransforData/InstancesV2/S70_384T.txt --solOroloc3D_2 TransforData/TrasnforSolutionV2/S70_384T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
+./$EXEC -i TransforData/InstancesV2/S80_408T.txt --solOroloc3D_2 TransforData/TrasnforSolutionV2/S80_408T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
+./$EXEC -i TransforData/InstancesV2/S90_432T.txt --solOroloc3D_2 TransforData/TrasnforSolutionV2/S90_432T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
+./$EXEC -i TransforData/InstancesV2/S96_456T.txt --solOroloc3D_2 TransforData/TrasnforSolutionV2/S96_456T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
+./$EXEC -i TransforData/InstancesV2/S99_480T.txt --solOroloc3D_2 TransforData/TrasnforSolutionV2/S99_480T_sol_items.csv --oroloc3D_2 --strOutputFolder $1 $CONFIG
