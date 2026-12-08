@@ -35,7 +35,7 @@ using namespace RandomKeyNS;
 using namespace GA_NS;
 //using namespace ContainerLoadingCP;
 
-constexpr bool RunIrace 		= false;
+constexpr bool RunIrace 		= true;    // true: only the BRKGA (model 1), cost to --outputIrace
 constexpr bool PrintBrkgaStat 	= false;
 
 // using namespace SCIP_NS;
@@ -591,7 +591,8 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
     // Per model: trucks with a feasible (checked) loading, trucks run
     std::vector<int> vetNumFeasible(numModels, 0);
     int              numTrucks = 0;
-    notFeasibleG = 0;   // irace: trucks without a feasible loading in model 0
+    notFeasibleG = 0;                 // irace: trucks without a feasible BRKGA loading
+    double sumResidualFailed = 0.0;   // irace: sum over failed trucks of r/(1+r)
 
     // oroloc3D.csv: models 0 and 1 -> Status; Time; models 2 and 3 (movement of the items between
     // stops) also Objective; LB; UB; MovedItems
@@ -676,6 +677,40 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
         const std::string truckPrefix =
             std::format("{}; {}; {}; {}", input.strInst, RandNs::estado_, veic, numItems);
         std::string output = truckPrefix;
+
+        // irace: only the BRKGA, with model 1 (one loading, feasible at every stop)
+        if constexpr(RunIrace)
+        {
+            input.modelType = 1;
+            RandNs::startEngine(RandNs::estado_, true);
+            Bin binGa;
+            copiaBin(bin, binGa);
+            const double startGa = omp_get_wtime();
+            const bool feasibleGa = ga(binGa, rotaSol, &vetItems, numItems);
+            const double timeGa = omp_get_wtime() - startGa;
+            if(feasibleGa)
+            {
+                if(!checkIfPackedAllTheItems(binGa, vetItems, numItems))
+                {
+                    std::printf("Error in the BRKGA, the bin dont have all the items!\n");
+                    PRINT_THROW();
+                }
+            }
+            else
+            {
+                notFeasibleG += 1;
+                const double r = GA_NS::lastBestUnweighted;
+                sumResidualFailed += r / (1.0 + r);
+            }
+            if(feasibleGa)
+                std::printf("Truck %d (%d items): BRKGA FEASIBLE; time: %.2f s\n", veic, numItems,
+                            timeGa);
+            else
+                std::printf("Truck %d (%d items): BRKGA NOT FEASIBLE; residual: %.4f; time: %.2f s\n",
+                            veic, numItems, GA_NS::lastBestUnweighted, timeGa);
+            input.modelType = modelTypeSave;
+            continue;
+        }
 
         RandNs::startEngine(RandNs::estado_, true);
         VectorI vetSumAreasLeft(numItems, 0);
@@ -896,8 +931,6 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
                 }
             }
 
-            if(model == 0 && strStatus != "FEASIBLE")
-                notFeasibleG += 1;
 
             // Proven infeasible: remove one constraint at a time, then (if none works) pairs.
             if(!RunIrace && strStatus == "INFEASIBLE" && model <= 2)
@@ -1005,9 +1038,12 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
     }
     else
     {
-        // irace: number of trucks without a feasible loading in model 0
+        // irace (BRKGA, model 1). Integer part: trucks without a feasible loading.
+        // Fraction in [0,1): how close the failed trucks got (mean of r/(1+r)).
+        const double cost = notFeasibleG +
+                            (notFeasibleG > 0 ? sumResidualFailed / notFeasibleG : 0.0);
         char buf[64];
-        std::snprintf(buf, sizeof(buf), "%.6f\n", (double)notFeasibleG);
+        std::snprintf(buf, sizeof(buf), "%.6f\n", cost);
         writeToFile(buf, input.outputIrace);
     }
 }

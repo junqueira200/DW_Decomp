@@ -143,6 +143,9 @@ void testMLIFO()
 
 int main(int argc, const char *argv[])
 {
+    // Gurobi test disabled (load + license check). Without it GurobiAvailable stays false and
+    // the MILP (--modelType 3) is not solved with Gurobi (status NO_GUROBI).
+    /*
     // TODO change to GUROBI_HOME. Check if is linux or macos
 #ifdef GUROBI_SHIM_LIB
     // Gurobi >= 13 through gurobi_ortools_shim (see 2L_SDVRP_MILP_Main/CMakeLists.txt)
@@ -188,6 +191,7 @@ int main(int argc, const char *argv[])
         if(env)
             operations_research::GRBfreeenv(env);
     }
+    */
 
     vetPackinErros.setAll(0);
 

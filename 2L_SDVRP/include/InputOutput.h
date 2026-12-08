@@ -73,7 +73,7 @@ class Input
     int			truck						= -1;		// oroloc3D_2: only this truck (-1 = all)
 
     int    		gaPopulationSize 			= 800; // 1000;
-    int    		gaNumberOfGenerations 		= 400; // 400
+    int    		gaNumberOfGenerations 		= 600; // 400
     double 		gaDiscartPercetence			= 0.2;
     double 		gaElitePercetence 			= 0.2;
     double 		gaProbToInheritFromElite 	= 0.8;

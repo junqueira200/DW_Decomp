@@ -64,9 +64,9 @@ STDERR=erro/${CONFIG_ID}-${INSTANCE_ID}-${SEED}.stderr
 # # If the command below fails, but you are not sure why, it may be useful to
 # # print it before executing using 'echo', as in:
 # echo "$EXE ${EXE_PARAMS} 1> ${STDOUT} 2> ${STDERR}" ../TransforData/Instances/
-#echo " -i ../TransforData/Instances/${INSTANCE}.txt --solOroloc3D_2 ../TransforData/TrasnforSolution/${INSTANCE}_sol_items.csv --strOutputFolder fakeDir --seed ${SEED} ${CONFIG_PARAMS} --outputIrace ${OUTPUT} --oroloc3D_2 "
+#echo " -i ../TransforData/InstancesV2/${INSTANCE}.txt --solOroloc3D_2 ../TransforData/TrasnforSolutionV2/${INSTANCE}_sol_items.csv --strOutputFolder fakeDir --seed ${SEED} ${CONFIG_PARAMS} --outputIrace ${OUTPUT} --oroloc3D_2 "
 
-./build2/2L_SDVRP_MILP_Main/2L_SDVRP_MILP_Main -i ../TransforData/Instances/${INSTANCE}.txt --solOroloc3D_2 ../TransforData/TrasnforSolution/${INSTANCE}_sol_items.csv --strOutputFolder fakeDir --seed ${SEED} ${CONFIG_PARAMS} --outputIrace ${OUTPUT} --oroloc3D_2 > ${STDOUT}
+../build2/2L_SDVRP_MILP_Main/2L_SDVRP_MILP_Main -i ../TransforData/InstancesV2/${INSTANCE}.txt --solOroloc3D_2 ../TransforData/TrasnforSolutionV2/${INSTANCE}_sol_items.csv --strOutputFolder fakeDir --seed ${SEED} ${CONFIG_PARAMS} --outputIrace ${OUTPUT} --oroloc3D_2 > ${STDOUT}
 
 # # This may be used to introduce a delay if there are filesystem issues.
 # SLEEPTIME=1

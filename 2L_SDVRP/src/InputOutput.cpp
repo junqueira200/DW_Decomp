@@ -134,6 +134,9 @@ void ParseInputNS::parseInput(int argc, const char *argv[])
                 ("gaSoftGroup",
                  "",
                  cxxopts::value<double>(input.gaSoftGroupDelta))
+                ("gaGenerations",
+                 "BRKGA: number of generations (stopping criterion)",
+                 cxxopts::value<int>(input.gaNumberOfGenerations))
                 ("outputIrace", "", cxxopts::value<std::string>(input.outputIrace))
 
             //("useCm","", cxxopts::value<bool>(input.useCm))

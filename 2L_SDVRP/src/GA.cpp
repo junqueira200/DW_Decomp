@@ -36,8 +36,8 @@ bool GA_NS::ga(SolucaoNS::Bin      		&bin,
                Vector<SolucaoNS::Bin>	*ptrVetBin)
 {
     int size = 0;
+    // Stops after input.gaNumberOfGenerations generations (--gaGenerations), no time limit
     setOffAlarm();
-    setAlarm(input.cpSatTime);
 
     if(ptrVetBin)
     {
@@ -219,7 +219,7 @@ bool GA_NS::ga(SolucaoNS::Bin      		&bin,
 
     //for(int i = 0; i < input.gaNumberOfGenerations; ++i)
     uint64_t i = 0;
-    while(!doStop())
+    while(i < (uint64_t)input.gaNumberOfGenerations)
     {
         // Nuke the population
         if(i > 0 && i%1000 == 0)
