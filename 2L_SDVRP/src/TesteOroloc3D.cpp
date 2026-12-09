@@ -6,6 +6,7 @@
 #include "ConstrutivoBin2.h"
 #include "DualFeasibleFunctions.h"
 #include "GA.h"
+#include "GA2.h"
 //#include "IBM_CpOptimizer.h"
 #include "InputOutput.h"
 //#include "MILP.h"
@@ -35,8 +36,10 @@ using namespace RandomKeyNS;
 using namespace GA_NS;
 //using namespace ContainerLoadingCP;
 
-constexpr bool RunIrace 		= true;    // true: only the BRKGA (model 1), cost to --outputIrace
+constexpr bool RunIrace 		= true;    // true: only the BRKGA (model IraceModel), cost to --outputIrace
 constexpr bool PrintBrkgaStat 	= false;
+// irace (RunIrace): 1 = BRKGA of model 1 (GA.cpp), 2 = BRKGA of model 2 (GA2.cpp)
+constexpr int  IraceModel 		= 2;
 
 // using namespace SCIP_NS;
 
@@ -593,6 +596,10 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
     int              numTrucks = 0;
     notFeasibleG = 0;                 // irace: trucks without a feasible BRKGA loading
     double sumResidualFailed = 0.0;   // irace: sum over failed trucks of r/(1+r)
+    int    numFeasibleG = 0;          // irace: trucks with a feasible BRKGA loading
+    double sumMoveFeasible = 0.0;     // irace (model 2): sum over feasible trucks of the
+                                      // normalized movement move/(moveNorm+1), in [0,1)
+    double totalMovement = 0.0;       // irace (model 2): movement of the feasible trucks (cm)
 
     // oroloc3D.csv: models 0 and 1 -> Status; Time; models 2 and 3 (movement of the items between
     // stops) also Objective; LB; UB; MovedItems
@@ -678,36 +685,70 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
             std::format("{}; {}; {}; {}", input.strInst, RandNs::estado_, veic, numItems);
         std::string output = truckPrefix;
 
-        // irace: only the BRKGA, with model 1 (one loading, feasible at every stop)
+        // irace: only the BRKGA, model IraceModel (1: GA.cpp, 2: GA2.cpp)
         if constexpr(RunIrace)
         {
-            input.modelType = 1;
-            RandNs::startEngine(RandNs::estado_, true);
-            Bin binGa;
-            copiaBin(bin, binGa);
             const double startGa = omp_get_wtime();
-            const bool feasibleGa = ga(binGa, rotaSol, &vetItems, numItems);
-            const double timeGa = omp_get_wtime() - startGa;
-            if(feasibleGa)
+            bool         feasibleGa = false;
+            double       residual = 0.0;
+            double       moveNorm = 0.0;   // model 2: normalized movement, in [0,1)
+            double       movement = 0.0;   // model 2: movement (cm)
+            std::string  extra;
+
+            if constexpr(IraceModel == 2)
             {
-                if(!checkIfPackedAllTheItems(binGa, vetItems, numItems))
+                static Vector<Bin> vetBinStop(10);
+                GA2_NS::Ga2Result  res;
+                feasibleGa = GA2_NS::ga2(bin, rotaSol, vetItems, numItems, vetBinStop, &res);
+                if(feasibleGa && !res.checkOk)
+                {
+                    std::printf("Error in the BRKGA (model 2), the loading failed the check!\n");
+                    PRINT_THROW();
+                }
+                residual = res.residual;
+                if(feasibleGa)
+                {
+                    moveNorm = res.objective;   // feasible: move / (moveNorm + 1)
+                    movement = res.movement;
+                }
+                if(feasibleGa)
+                    extra = std::format("; movement: {:.0f} cm; moved items: {}; optimal: {}",
+                                        res.movement, res.movedItems, (int)res.optimal);
+                extra += std::format("; generations: {}", res.generations);
+            }
+            else
+            {
+                input.modelType = 1;
+                RandNs::startEngine(RandNs::estado_, true);
+                Bin binGa;
+                copiaBin(bin, binGa);
+                feasibleGa = ga(binGa, rotaSol, &vetItems, numItems);
+                if(feasibleGa && !checkIfPackedAllTheItems(binGa, vetItems, numItems))
                 {
                     std::printf("Error in the BRKGA, the bin dont have all the items!\n");
                     PRINT_THROW();
                 }
+                residual = GA_NS::lastBestUnweighted;
+            }
+            const double timeGa = omp_get_wtime() - startGa;
+
+            if(!feasibleGa)
+            {
+                notFeasibleG += 1;
+                sumResidualFailed += residual / (1.0 + residual);
             }
             else
             {
-                notFeasibleG += 1;
-                const double r = GA_NS::lastBestUnweighted;
-                sumResidualFailed += r / (1.0 + r);
+                numFeasibleG += 1;
+                sumMoveFeasible += moveNorm;
+                totalMovement += movement;
             }
             if(feasibleGa)
-                std::printf("Truck %d (%d items): BRKGA FEASIBLE; time: %.2f s\n", veic, numItems,
-                            timeGa);
+                std::printf("Truck %d (%d items): BRKGA FEASIBLE; time: %.2f s%s\n", veic, numItems,
+                            timeGa, extra.c_str());
             else
-                std::printf("Truck %d (%d items): BRKGA NOT FEASIBLE; residual: %.4f; time: %.2f s\n",
-                            veic, numItems, GA_NS::lastBestUnweighted, timeGa);
+                std::printf("Truck %d (%d items): BRKGA NOT FEASIBLE; residual: %.4f; time: %.2f s%s\n",
+                            veic, numItems, residual, timeGa, extra.c_str());
             input.modelType = modelTypeSave;
             continue;
         }
@@ -1038,10 +1079,17 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
     }
     else
     {
-        // irace (BRKGA, model 1). Integer part: trucks without a feasible loading.
-        // Fraction in [0,1): how close the failed trucks got (mean of r/(1+r)).
-        const double cost = notFeasibleG +
-                            (notFeasibleG > 0 ? sumResidualFailed / notFeasibleG : 0.0);
+        // irace (BRKGA). Integer part: trucks without a feasible loading.
+        // Fraction in [0,1): (residual + movement) / 2, where
+        //   residual = mean over the failed trucks of r/(1+r) (how close they got) and
+        //   movement = mean over the feasible trucks of move/(moveNorm+1) (model 2; 0 for model 1).
+        // So fewer infeasible trucks always win; then smaller residual and less movement.
+        const double meanResidual = notFeasibleG > 0 ? sumResidualFailed / notFeasibleG : 0.0;
+        const double meanMove = numFeasibleG > 0 ? sumMoveFeasible / numFeasibleG : 0.0;
+        const double cost = notFeasibleG + 0.5 * (meanResidual + meanMove);
+        std::printf("irace: not feasible: %d; feasible: %d; mean residual: %.4f; "
+                    "mean normalized movement: %.4f; total movement: %.0f cm; cost: %.6f\n",
+                    notFeasibleG, numFeasibleG, meanResidual, meanMove, totalMovement, cost);
         char buf[64];
         std::snprintf(buf, sizeof(buf), "%.6f\n", cost);
         writeToFile(buf, input.outputIrace);

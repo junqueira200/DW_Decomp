@@ -21,6 +21,9 @@ namespace ConstrutivoBin2NS
 inline std::vector<std::pair<int, int>> vetLastNotPacked;
 // Items placed by the soft fallback (with a violation): (itemId, check that blocked it)
 inline std::vector<std::pair<int, int>> vetLastSoftPlaced;
+// Model 2 (GA2): LIFO only for the customer served at the first stop of the route
+// (rota.vetRota[1]); the other customers are rearranged at the next stops. Default false.
+inline bool lifoOnlyFirstStop = false;
 
 
 enum class SortStrategy

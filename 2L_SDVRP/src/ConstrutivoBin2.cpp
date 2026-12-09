@@ -227,6 +227,9 @@ static bool isPlacementFeasibleModel0(const Bin           &bin,
             int posPlaced = findPos(rota, placedId);
             if(posPlaced == posNew)
                 continue;
+            // Model 2: only the items unloaded at the first stop must not be blocked
+            if(lifoOnlyFirstStop && std::min(posNew, posPlaced) != 1)
+                continue;
 
                    // --- NEW: DYNAMICALLY CALCULATE VERTICAL SUPPORT ---
             bool   new_supports_placed = false;
@@ -956,7 +959,8 @@ bool packItemsIntoBin(SolucaoNS::Bin     	&bin,
                    // Penalty penalty;
 
             const auto errBeforeFinal = vetPackinErros;
-            const bool finalOk = bin.checkFeasibility(&rota, false, print, nullptr, stopData);
+            const bool finalOk = bin.checkFeasibility(&rota, false, print, nullptr, stopData,
+                                                     lifoOnlyFirstStop);
             if(!finalOk)
             {
                 for(int e = 0; e < PackingErroSize; ++e)
@@ -1292,6 +1296,8 @@ void penalizeSolution(Rota &route, Bin &bin, Penalty &penalty, StopDataNS::StopD
         {
             int itemI = bin.vetItemId[i];
             int posItemI = findPos(route, bin.vetItemId[i]);
+            if(lifoOnlyFirstStop && posItemI != 1)
+                continue;   // model 2: only the customer of the first stop
 
             for(int j = 0; j < bin.numItens; ++j)
             {

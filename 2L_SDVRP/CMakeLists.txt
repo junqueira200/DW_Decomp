@@ -85,6 +85,7 @@ target_sources(${PROJECT_NAME}
         src/ConstrutivoBin2.cpp
         src/RandomKey.cpp
         src/GA.cpp
+        src/GA2.cpp
         src/StopData.cpp
         src/OPP_CP_3D2.cpp
         src/Model2MILP.cpp
