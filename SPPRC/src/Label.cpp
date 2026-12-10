@@ -390,59 +390,77 @@ void LabelingAlgorithmNS::LabelingData::checkLabels()
     }
 }
 
-void LabelingAlgorithmNS::LabelingData::updateRank1CutsData()
+namespace
 {
-    if(sizeVetRank1Cut > MaxActiveCuts || sizeVetRank1Cut > (int)vetRank1Cut.size())
+// Reverse index customer -> cuts (and, if multOfCust != nullptr, the numerator of the
+// customer in each cut) and the limited-memory masks per arc, for one group of cuts
+// (SR cuts or |S| = 4, 5). Vertex memory M (S ⊆ M) = the arcs with both ends in M. On the
+// transposed graph (backward run) the labeling arc (i, j) is the route arc (j, i).
+template <std::size_t N>
+void buildRank1Index(const Vector<LabelingAlgorithmNS::Rank1Cut> &cuts, int numCuts,
+                     int sizeMin, int sizeMax, int numCust, bool transposed,
+                     Vector<VectorI> &cutsOfCust, VectorI &sizeCutsOfCust,
+                     Vector<VectorI> *multOfCust, Vector<std::bitset<N>> &keepArc,
+                     const char *name)
+{
+    if(numCuts > (int)N || numCuts > (int)cuts.size())
     {
-        std::printf("Error, %d active rank-1 cuts, max is %d (MaxActiveCuts)\n",
-                    sizeVetRank1Cut, MaxActiveCuts);
+        std::printf("Error, %d active %s rank-1 cuts, max is %d\n", numCuts, name, (int)N);
         PRINT_THROW();
     }
 
-    sizeRank1CutsOfCust.setAll(0);
-
-    for(int cut = 0; cut < sizeVetRank1Cut; ++cut)
+    sizeCutsOfCust.setAll(0);
+    for(int cut = 0; cut < numCuts; ++cut)
     {
-        Rank1Cut& rank1Cut = vetRank1Cut[cut];
-
-        for(int i=0; i < rank1Cut.sizeVetS; ++i)
+        const LabelingAlgorithmNS::Rank1Cut &r = cuts[cut];
+        if(r.sizeVetS < sizeMin || r.sizeVetS > sizeMax)
         {
-            int cust = rank1Cut.vetS[i];
+            std::printf("Error, %s cut %d has |S| = %d\n", name, cut, r.sizeVetS);
+            PRINT_THROW();
+        }
+        for(int i = 0; i < r.sizeVetS; ++i)
+        {
+            const int cust = r.vetS[i];
             if(cust <= 0 || cust >= numCust)
             {
-                std::printf("Error, cut %d has customer %d out of range\n", cut, cust);
+                std::printf("Error, %s cut %d has customer %d out of range\n", name, cut, cust);
                 PRINT_THROW();
             }
-
-            int next = sizeRank1CutsOfCust[cust];
-            rank1CutsOfCust[cust][next] = cut;
-            sizeRank1CutsOfCust[cust] += 1;
+            const int next = sizeCutsOfCust[cust];
+            cutsOfCust[cust][next] = cut;
+            if(multOfCust)
+            {
+                if(r.vetA[i] < 1 || r.vetA[i] >= r.d)
+                {
+                    std::printf("Error, %s cut %d: multiplier %d/%d\n", name, cut, r.vetA[i], r.d);
+                    PRINT_THROW();
+                }
+                (*multOfCust)[cust][next] = r.vetA[i];
+            }
+            sizeCutsOfCust[cust] += 1;
         }
     }
 
-
-    // Limited memory masks per arc. Vertex memory M (S ⊆ M, set by setRank1Cuts) = the arcs
-    // with both ends in M. On the transposed graph (backward run) the labeling arc (i, j) is
-    // the route arc (j, i).
-    for(auto &mask : rank1KeepArc)
+    for(auto &mask : keepArc)
         mask.reset();
     static std::vector<int> vetMem;
-    for(int cut = 0; cut < sizeVetRank1Cut; ++cut)
+    for(int cut = 0; cut < numCuts; ++cut)
     {
-        const Rank1Cut &r = vetRank1Cut[cut];
+        const LabelingAlgorithmNS::Rank1Cut &r = cuts[cut];
         if(r.arcMemory)
         {
             for(const auto &[i, j] : r.memArcs)
             {
                 if(i < 0 || j < 0 || i >= numCust || j >= numCust)
                 {
-                    std::printf("Error, cut %d has memory arc (%d, %d) out of range\n", cut, i, j);
+                    std::printf("Error, %s cut %d has memory arc (%d, %d) out of range\n", name,
+                                cut, i, j);
                     PRINT_THROW();
                 }
-                if(rank1Transposed)
-                    rank1KeepArc[j * numCust + i].set(cut);
+                if(transposed)
+                    keepArc[j * numCust + i].set(cut);
                 else
-                    rank1KeepArc[i * numCust + j].set(cut);
+                    keepArc[i * numCust + j].set(cut);
             }
         }
         else
@@ -453,9 +471,21 @@ void LabelingAlgorithmNS::LabelingData::updateRank1CutsData()
                     vetMem.push_back(v);
             for(int i : vetMem)
                 for(int j : vetMem)
-                    rank1KeepArc[i * numCust + j].set(cut);   // symmetric
+                    keepArc[i * numCust + j].set(cut);   // symmetric
         }
     }
+}
+} // namespace
+
+void LabelingAlgorithmNS::LabelingData::updateRank1CutsData()
+{
+    // SR cuts (|S| = 3, multiplier 1/2): no numerators needed (a = 1)
+    buildRank1Index(vetRank1Cut, sizeVetRank1Cut, 3, 3, numCust, rank1Transposed,
+                    rank1CutsOfCust, sizeRank1CutsOfCust, nullptr, rank1KeepArc, "SR");
+    // General cuts (|S| = 3..5, multipliers a / d): with the numerator of each customer
+    buildRank1Index(vetRank1Cut45, sizeVetRank1Cut45, 3, 5, numCust, rank1Transposed,
+                    rank1CutsOfCust45, sizeRank1CutsOfCust45, &rank1MultOfCust45,
+                    rank1KeepArc45, "general");
 }
 
 /// Ret ALL data related with Rank1Cuts (also the cuts)
@@ -463,4 +493,6 @@ void LabelingAlgorithmNS::LabelingData::resetRank1CutsData()
 {
     sizeRank1CutsOfCust.setAll(0);
     sizeVetRank1Cut = 0;
+    sizeRank1CutsOfCust45.setAll(0);
+    sizeVetRank1Cut45 = 0;
 }

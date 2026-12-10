@@ -49,6 +49,10 @@ struct Label
     std::bitset<NumMaxCust>                bitSetNg;
     std::array<FloatType, NumMaxResources> vetResources;
     std::bitset<MaxActiveCuts> 			   rank1State;
+    // General rank-1 cuts (LabelingData::vetRank1Cut45): counter of cut k in 0 .. d-1
+    // (sum of the numerators since the last penalty / memory reset). Only the first
+    // sizeVetRank1Cut45 entries are meaningful (written by every extension).
+    std::array<uint8_t, MaxActiveCuts45>   rank1Counter;
     Label*								   ptrLabel = nullptr;
     int64_t                                index 	= -1;
     // Order of label's creation
@@ -218,6 +222,24 @@ class LabelingData
         return rank1KeepArc[i * numCust + j];
     }
 
+    // General rank-1 cuts (multipliers vetA / d; |S| = 3..5, not the SR cut), numbered
+    // 0 .. sizeVetRank1Cut45-1 apart from the SR cuts above. Same reverse index and memory
+    // masks, plus the numerator of each customer, so the extension to t reads a_t without
+    // searching vetS:
+    //   rank1CutsOfCust45[t][k] = cut, rank1MultOfCust45[t][k] = a_t in that cut,
+    //   k < sizeRank1CutsOfCust45[t].
+    // Filled by updateRank1CutsData. The label keeps one counter per cut (rank1Counter).
+    Vector<Rank1Cut> vetRank1Cut45;
+    int sizeVetRank1Cut45 = 0;
+    Vector<VectorI>  rank1CutsOfCust45;
+    Vector<VectorI>  rank1MultOfCust45;
+    VectorI          sizeRank1CutsOfCust45;
+    Vector<std::bitset<MaxActiveCuts45>> rank1KeepArc45;
+    [[nodiscard]] const std::bitset<MaxActiveCuts45> &keepArc45(int i, int j) const
+    {
+        return rank1KeepArc45[i * numCust + j];
+    }
+
     GraphNS::Graph<int> graphBucket;
 
     ArrayResources vetMaxResources;
@@ -307,6 +329,27 @@ bool labelLessForward(Label *label0, Label *label1, int numResorces)
         return false;
 
     return true;
+}
+
+// General rank-1 cuts, join of a forward label f (route up to u) and a backward label b
+// (route from v) along the arc (u, v): a cut whose memory contains (u, v) pays one more
+// penalty if the two counters reach d (each is < d, so at most one). Cuts without (u, v)
+// in the memory are reset on that arc.
+INLINE
+double rank1JoinPenalty45(const Label &f, const Label &b, int u, int v, const LabelingData &lF)
+{
+    double pen = 0.0;
+    const int n45 = lF.sizeVetRank1Cut45;
+    if(n45 > 0)
+    {
+        const auto &keep = lF.keepArc45(u, v);
+        for(int k = 0; k < n45; ++k)
+        {
+            if(keep[k] && f.rank1Counter[k] + b.rank1Counter[k] >= lF.vetRank1Cut45[k].d)
+                pen += lF.vetRank1Cut45[k].penalty;
+        }
+    }
+    return pen;
 }
 
 INLINE

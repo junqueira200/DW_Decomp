@@ -300,6 +300,7 @@ bool LabelingAlgorithmNS::
         labelPtr->bitSetNg = 0;
         labelPtr->bitSetNg[0] = true;
         labelPtr->rank1State.reset();
+        labelPtr->rank1Counter.fill(0);
 
         labelPtr->i = i;
         labelPtr->j = j;
@@ -1020,6 +1021,33 @@ bool LabelingAlgorithmNS::extendLabelForward(Label*				  label,
     else
         newLabel->rank1State.reset();            // labels are reused: no stale bits
 
+    // General rank-1 cuts: counter of cut k += a_t (t ∈ S); at d one penalty, counter - d.
+    const int n45 = lData.sizeVetRank1Cut45;
+    if(n45 > 0)
+    {
+        // Limited memory: the counters of the cuts whose memory does not contain the arc
+        // (custI, t) go back to 0.
+        const auto &keep = lData.keepArc45(custI, t);
+        for(int k = 0; k < n45; ++k)
+            newLabel->rank1Counter[k] = keep[k] ? label->rank1Counter[k] : uint8_t(0);
+
+        const VectorI &vetCuts  = lData.rank1CutsOfCust45[t];
+        const VectorI &vetMults = lData.rank1MultOfCust45[t];
+        const int      size     = lData.sizeRank1CutsOfCust45[t];
+        for(int i = 0; i < size; ++i)
+        {
+            const int       k   = vetCuts[i];
+            const Rank1Cut &cut = lData.vetRank1Cut45[k];
+            int c = newLabel->rank1Counter[k] + vetMults[i];
+            if(c >= cut.d)                       // c < 2d: at most one penalty
+            {
+                newLabel->vetResources[0] += cut.penalty;
+                c -= cut.d;
+            }
+            newLabel->rank1Counter[k] = uint8_t(c);
+        }
+    }
+
     return true;
 }
 
@@ -1189,6 +1217,13 @@ LabelingAlgorithmNS::LabelingData::LabelingData(const Eigen::Vector<Step, 2> &ve
     vetRank1Cut         = Vector<Rank1Cut>(MaxActiveCuts);
     rank1KeepArc        = Vector<std::bitset<MaxActiveCuts>>(numCust * numCust);
     sizeVetRank1Cut     = 0;
+    // |S| = 4, 5
+    rank1CutsOfCust45     = Vector<VectorI>(numCust, VectorI(MaxActiveCuts45, -1));
+    rank1MultOfCust45     = Vector<VectorI>(numCust, VectorI(MaxActiveCuts45, 0));
+    sizeRank1CutsOfCust45 = VectorI(numCust, 0);
+    vetRank1Cut45         = Vector<Rank1Cut>(MaxActiveCuts45);
+    rank1KeepArc45        = Vector<std::bitset<MaxActiveCuts45>>(numCust * numCust);
+    sizeVetRank1Cut45     = 0;
 
     vetMatBound = Vector<Matrix<Bound, false>>(2);
 
@@ -2215,7 +2250,8 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketSlow(int           cust,
                 // (Valid only when the buckets cover all resources: numRes <= 2.)
                 // Not with rank-1 cuts: a lower reduced cost is not enough, the closed/open
                 // label may still owe cut penalties (rank1Extra) -> use the full dom() test.
-                if(numRes <= 2 && ii < label->i && jj < label->j && lData.sizeVetRank1Cut == 0)
+                if(numRes <= 2 && ii < label->i && jj < label->j && lData.sizeVetRank1Cut == 0 &&
+                   lData.sizeVetRank1Cut45 == 0)
                 {
                     if(resOnly)                        // any label here dominates
                     {
@@ -2277,7 +2313,8 @@ Bucket *LabelingAlgorithmNS::dominanceIntraBucketSlow(int           cust,
                 // (Valid only when the buckets cover all resources: numRes <= 2.)
                 // Not with rank-1 cuts: a lower reduced cost is not enough, the closed/open
                 // label may still owe cut penalties (rank1Extra) -> use the full dom() test.
-                if(numRes <= 2 && ii < label->i && jj < label->j && lData.sizeVetRank1Cut == 0)
+                if(numRes <= 2 && ii < label->i && jj < label->j && lData.sizeVetRank1Cut == 0 &&
+                   lData.sizeVetRank1Cut45 == 0)
                 {
                     if(resOnly)                        // any label here dominates
                     {

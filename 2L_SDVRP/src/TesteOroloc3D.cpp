@@ -15,9 +15,12 @@
 #include "Solucao.h"
 #include "c_api.h"
 #include "Model2MILP.h"
+#include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <omp.h>
+#include <sstream>
 
 using namespace TesteOroloc3D_NS;
 using namespace InstanceNS;
@@ -36,10 +39,15 @@ using namespace RandomKeyNS;
 using namespace GA_NS;
 //using namespace ContainerLoadingCP;
 
-constexpr bool RunIrace 		= true;    // true: only the BRKGA (model IraceModel), cost to --outputIrace
+constexpr bool RunIrace 		= false;   // true: only the BRKGA (model BrkgaModel), cost to --outputIrace
 constexpr bool PrintBrkgaStat 	= false;
-// irace (RunIrace): 1 = BRKGA of model 1 (GA.cpp), 2 = BRKGA of model 2 (GA2.cpp)
-constexpr int  IraceModel 		= 2;
+// BRKGA used by irace and by testeOroloc3D_2 (model 4):
+//   1 = BRKGA of model 1 (GA.cpp): feasible at every stop, the items do not move;
+//   2 = BRKGA of model 2 (GA2.cpp): feasible at every stop, the items can move.
+constexpr int  BrkgaModel 		= 1;
+// testeOroloc3D_2 (RunIrace = false): which models run on every truck
+constexpr bool RunCpModels 		= false;   // CP models 0, 1, 2 (and the MILP, 3, with --modelType 3)
+constexpr bool RunBrkga 		= true;    // the BRKGA of BrkgaModel, as model 4
 
 // using namespace SCIP_NS;
 
@@ -429,6 +437,8 @@ struct MultDropResult
     int                        movedItems = 0;
     bool                       checkOk = false;
     std::vector<Array<int, 4>> vetPos0;            // loading at stop 0
+    // loading at every stop: vetPos[s][i] = {x, y, z, rot} (rot = -1: not on board)
+    std::vector<std::vector<Array<int, 4>>> vetPos;
 };
 
 // Checks the loading of every stop, vetPos[s][i] = {x, y, z, rot} (rot = -1: not on board), with
@@ -507,6 +517,19 @@ bool checkLoadingAtStops(const std::vector<std::vector<Array<int, 4>>> &vetPos,
     return ok;
 }
 
+// vetPos[s][i] = {x, y, z, rot} of item vetItems[i] at stop s (rot = -1: not on board)
+TesteOroloc3D_NS::StopLoading toStopLoading(const std::vector<std::vector<Array<int, 4>>> &vetPos,
+                                            const VectorI &vetItems, int numItems)
+{
+    TesteOroloc3D_NS::StopLoading stops(vetPos.size());
+    for(int s = 0; s < (int)vetPos.size(); ++s)
+        for(int i = 0; i < numItems; ++i)
+            if(vetPos[s][i][3] >= 0)
+                stops[s].push_back({vetItems[i], vetPos[s][i][0], vetPos[s][i][1],
+                                    vetPos[s][i][2], vetPos[s][i][3]});
+    return stops;
+}
+
 MultDropResult solveMultDrop(const ContainerLoading::Algorithms::CPSolverParams &params,
                              const Container     &container,
                              std::vector<Cuboid> &cuboids,
@@ -538,6 +561,7 @@ MultDropResult solveMultDrop(const ContainerLoading::Algorithms::CPSolverParams 
     std::vector<VectorI> vetSumAreasLeft;
     cp.PrintSolution(vetPos, fk, fFA, fRA, fTA, vetSumAreasLeft);
     res.vetPos0 = vetPos[0];
+    res.vetPos  = vetPos;
 
     std::vector<int> numOnBoard(cp.GetNumStops());
     for(int st = 0; st < cp.GetNumStops(); ++st)
@@ -582,9 +606,22 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
     Solucao sol;
     readSolOroloc3D_3(sol);
 
-    std::vector<int> vetModels = {0, 1, 2};
-    if(input.modelType == 3)
-        vetModels.push_back(3);
+    // 0, 1, 2: CP models; 3: MILP of model 2; 4: BRKGA of model BrkgaModel
+    std::vector<int> vetModels;
+    if constexpr(RunCpModels)
+    {
+        vetModels = {0, 1, 2};
+        if(input.modelType == 3)
+            vetModels.push_back(3);
+    }
+    if constexpr(RunBrkga)
+        vetModels.push_back(4);
+    // Name in the summary header and in the CSV / Plot file names
+    auto modelLabel = [](int model) {
+        return model == 4 ? std::format("BRKGA{}", BrkgaModel) : std::format("M{}", model);
+    };
+    // The items move between stops: objective columns and one CSV block per stop
+    auto modelMoves = [](int model) { return model == 2 || model == 3 || (model == 4 && BrkgaModel == 2); };
 
     const int numModels = (int)vetModels.size();
     std::vector<Solucao> vetSolModel(numModels);   // loading found by each model
@@ -593,6 +630,9 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
 
     // Per model: trucks with a feasible (checked) loading, trucks run
     std::vector<int> vetNumFeasible(numModels, 0);
+    // Loading at every stop (models where the items move): vetStopLoad[m][truck]
+    std::vector<std::vector<StopLoading>> vetStopLoad(numModels,
+                                                      std::vector<StopLoading>(sol.vetBin.size()));
     int              numTrucks = 0;
     notFeasibleG = 0;                 // irace: trucks without a feasible BRKGA loading
     double sumResidualFailed = 0.0;   // irace: sum over failed trucks of r/(1+r)
@@ -625,19 +665,31 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
     std::string       strHeader = "Inst; Seed; TruckId; NumberOfItems";
     for(int model : vetModels)
     {
-        strHeader += std::format("; M{0}_Status; M{0}_Time", model);
-        if(model >= 2)
-            strHeader += std::format("; M{0}_Objective; M{0}_LB; M{0}_UB; M{0}_MovedItems", model);
+        const std::string lb = modelLabel(model);
+        strHeader += std::format("; {0}_Status; {0}_Time", lb);
+        if(modelMoves(model))
+            strHeader += std::format("; {0}_Objective; {0}_LB; {0}_UB; {0}_MovedItems", lb);
     }
 
     if constexpr(!RunIrace)
     {
         std::cout << "Veic: " << instanciaG.vetDimVeiculo << "\n";
+        // New file: the date of the run (local time), then the header
+        const std::time_t now = std::time(nullptr);
+        std::ostringstream strDate;
+        strDate << "Date: " << std::put_time(std::localtime(&now), "%Y-%m-%d %H:%M:%S");
         if(!std::filesystem::exists(summaryFile))
+        {
+            appendToFile(summaryFile, strDate.str());
             appendToFile(summaryFile, strHeader);
-        if(!std::filesystem::exists(infeasibleFile))
+        }
+        // only the CP models 0, 1, 2 are relaxed when infeasible
+        if(RunCpModels && !std::filesystem::exists(infeasibleFile))
+        {
+            appendToFile(infeasibleFile, strDate.str());
             appendToFile(infeasibleFile,
                          "Inst; Seed; TruckId; NumberOfItems; Model; FeasibleWithout; NumTried; Time");
+        }
     }
 
     const int  modelTypeSave = input.modelType;
@@ -685,7 +737,7 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
             std::format("{}; {}; {}; {}", input.strInst, RandNs::estado_, veic, numItems);
         std::string output = truckPrefix;
 
-        // irace: only the BRKGA, model IraceModel (1: GA.cpp, 2: GA2.cpp)
+        // irace: only the BRKGA, model BrkgaModel (1: GA.cpp, 2: GA2.cpp)
         if constexpr(RunIrace)
         {
             const double startGa = omp_get_wtime();
@@ -695,9 +747,11 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
             double       movement = 0.0;   // model 2: movement (cm)
             std::string  extra;
 
-            if constexpr(IraceModel == 2)
+            if constexpr(BrkgaModel == 2)
             {
                 static Vector<Bin> vetBinStop(10);
+                if((int)vetBinStop.size() < rotaSol.numPos)
+                    vetBinStop = Vector<Bin>(rotaSol.numPos);
                 GA2_NS::Ga2Result  res;
                 feasibleGa = GA2_NS::ga2(bin, rotaSol, vetItems, numItems, vetBinStop, &res);
                 if(feasibleGa && !res.checkOk)
@@ -845,7 +899,8 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
         for(int m = 0; m < numModels; ++m)
         {
             const int model = vetModels[m];
-            input.modelType = model;   // read by the CP model and by the checker
+            // read by the CP model, by the BRKGA and by the checker
+            input.modelType = model == 4 ? BrkgaModel : model;
 
             Bin  &binCp = vetSolModel[m].vetBin[veic];
             Rota &rota = vetSolModel[m].vetRota[veic];
@@ -865,6 +920,9 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
             Model2MILP_NS::MILPResult  milpRes;
             bool                       milpCheckOk = false;
             int                        milpMovedItems = 0;
+            // BRKGA (model 4)
+            bool                       brkgaFeasible = false;
+            GA2_NS::Ga2Result          ga2Res;
 
             const double ompStart = omp_get_wtime();
 
@@ -926,6 +984,47 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
                 status = milpRes.feasible     ? LoadingStatus::FeasOpt
                          : milpRes.infeasible ? LoadingStatus::Infeasible
                                               : LoadingStatus::Unknown;
+                if(milpCheckOk)
+                    vetStopLoad[m][veic] = toStopLoading(milpRes.vetPos, vetItems, numItems);
+            }
+            else if(model == 4)
+            {
+                // BRKGA: a heuristic, so no solution is not a proof (status Unknown)
+                RandNs::startEngine(RandNs::estado_, true);
+                if constexpr(BrkgaModel == 2)
+                {
+                    static Vector<Bin> vetBinStop(10);
+                    if((int)vetBinStop.size() < rota.numPos)
+                        vetBinStop = Vector<Bin>(rota.numPos);
+                    brkgaFeasible = GA2_NS::ga2(bin, rota, vetItems, numItems, vetBinStop, &ga2Res) &&
+                                    ga2Res.checkOk;
+                    if(brkgaFeasible)
+                    {
+                        // loading of every stop; binCp = loading at stop 0
+                        StopLoading &stops = vetStopLoad[m][veic];
+                        stops.assign(rota.numPos - 2, {});
+                        for(int st = 0; st < rota.numPos - 2; ++st)
+                        {
+                            const Bin &b = vetBinStop[st];
+                            for(int k = 0; k < b.numItens; ++k)
+                                stops[st].push_back({b.vetItemId[k], (int)b.vetPosItem[k].vetDim[0],
+                                                     (int)b.vetPosItem[k].vetDim[1],
+                                                     (int)b.vetPosItem[k].vetDim[2],
+                                                     (int)b.vetRotacao[k]});
+                        }
+                        copiaBin(vetBinStop[0], binCp);
+                    }
+                }
+                else
+                {
+                    Bin binGa;
+                    copiaBin(bin, binGa);
+                    brkgaFeasible = ga(binGa, rota, &vetItems, numItems) &&
+                                    checkIfPackedAllTheItems(binGa, vetItems, numItems);
+                    if(brkgaFeasible)
+                        copiaBin(binGa, binCp);
+                }
+                status = brkgaFeasible ? LoadingStatus::FeasOpt : LoadingStatus::Unknown;
             }
             else
             {
@@ -939,8 +1038,30 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
             std::string strStatus;
             if(status != LoadingStatus::FeasOpt)
             {
-                strStatus = status == LoadingStatus::Infeasible ? "INFEASIBLE" : "TIME_LIMIT";
+                strStatus = status == LoadingStatus::Infeasible ? "INFEASIBLE"
+                            : model == 4                        ? "NOT_FOUND"
+                                                                : "TIME_LIMIT";
                 binCp.reset();
+            }
+            else if(model == 4)
+            {
+                // BRKGA: binCp already holds its loading (stop 0 for BrkgaModel 2, checked
+                // at every stop by ga2); model 1: checked at every stop here.
+                const bool feasible = BrkgaModel == 2
+                                          ? brkgaFeasible
+                                          : binCp.checkFeasibility(&rota, false, true,
+                                                                   &vetSumAreasLeft2);
+                if(feasible)
+                {
+                    strStatus = "FEASIBLE";
+                    vetNumFeasible[m] += 1;
+                }
+                else
+                {
+                    strStatus = "INFEASIBLE*";   // the BRKGA's loading failed the checker
+                    binCp.reset();
+                    vetStopLoad[m][veic].clear();
+                }
             }
             else
             {
@@ -964,6 +1085,8 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
                 {
                     strStatus = "FEASIBLE";
                     vetNumFeasible[m] += 1;
+                    if(model == 2)
+                        vetStopLoad[m][veic] = toStopLoading(multDrop.vetPos, vetItems, numItems);
                 }
                 else
                 {
@@ -1039,13 +1162,17 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
             else if(model == 3 && milpRes.feasible)
                 strObj = std::format("{:.0f}; {:.0f}; {:.0f}; {}", milpRes.objective,
                                      milpRes.bound, milpRes.objective, milpMovedItems);
+            else if(model == 4 && BrkgaModel == 2 && strStatus == "FEASIBLE")
+                strObj = std::format("{:.0f}; -; {:.0f}; {}", ga2Res.movement, ga2Res.movement,
+                                     ga2Res.movedItems);   // heuristic: no lower bound
 
             output += std::format("; {}; {:.4f}", strStatus, tempoCpu);
-            if(model >= 2)
+            if(modelMoves(model))
                 output += "; " + strObj;
 
             if constexpr(!RunIrace)
-                std::printf("Model %d: %s, %.2f s\n", model, strStatus.c_str(), tempoCpu);
+                std::printf("%s: %s, %.2f s\n", modelLabel(model).c_str(), strStatus.c_str(),
+                            tempoCpu);
         }
 
         if constexpr(!RunIrace)
@@ -1066,15 +1193,21 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
         std::filesystem::create_directories(input.strOutputFolder + "/CSV");
         for(int m = 0; m < numModels; ++m)
         {
-            const int model = vetModels[m];
-            writeSoltionOroloc2(vetSolModel[m], std::format("model{}", model));
+            const int         model = vetModels[m];
+            const std::string name = model == 4 ? std::format("brkga{}", BrkgaModel)
+                                                : std::format("model{}", model);
+            // Models where the items move: every stop in the CSV
+            writeSoltionOroloc2(vetSolModel[m], name, &vetStopLoad[m]);
 
-            const std::string dir = std::format("{}/Plot/Model{}", input.strOutputFolder, model);
+            // Plot: loading at stop 0
+            const std::string dir = model == 4
+                ? std::format("{}/Plot/Brkga{}", input.strOutputFolder, BrkgaModel)
+                : std::format("{}/Plot/Model{}", input.strOutputFolder, model);
             std::filesystem::create_directories(dir);
             writeToFile(vetSolModel[m].printSol(), dir + "/" + input.strInst + ".txt");
 
-            std::printf("Model %d: %d of %d trucks feasible\n", model, vetNumFeasible[m],
-                        numTrucks);
+            std::printf("%s: %d of %d trucks feasible\n", modelLabel(model).c_str(),
+                        vetNumFeasible[m], numTrucks);
         }
     }
     else
@@ -1378,17 +1511,41 @@ void TesteOroloc3D_NS::printSol(SolucaoNS::Solucao &sol)
     file.close();
 }
 
-void TesteOroloc3D_NS::writeSoltionOroloc2(const SolucaoNS::Solucao &solution,
-                                           const std::string        &out)
+void TesteOroloc3D_NS::writeSoltionOroloc2(const SolucaoNS::Solucao     &solution,
+                                           const std::string            &out,
+                                           const std::vector<StopLoading> *vetStops)
 {
 
     std::ofstream file(input.strOutputFolder+"/CSV/" + input.strInst + "_" + out + ".csv");
-    file << "item_id; truck_id; unload; px; py; pz; dx; dy; dz\n";
+    file << "item_id; truck_id; unload; px; py; pz; dx; dy; dz; stop\n";
+
+    // One row: item, truck, route position of its customer, position, rotated size, stop
+    auto writeRow = [&](int itemId, int truck, int j, double px, double py, double pz, int rot,
+                        int stop) {
+        const InstanceNS::Rotation r = (InstanceNS::Rotation)rot;
+        file << std::format("{}; {}; {}; {:.2f}; {:.2f}; {:.2f}; {:.2f}; {:.2f}; {:.2f}; {}\n",
+                            instanciaG.vetItens[itemId].oroloc3D_item_id_str, truck, j, px, py,
+                            pz, instanciaG.vetItens[itemId].getDimRotacionada(0, r),
+                            instanciaG.vetItens[itemId].getDimRotacionada(1, r),
+                            instanciaG.vetItens[itemId].getDimRotacionada(2, r), stop);
+    };
 
     for(int i = 0; i < solution.vetRota.size(); ++i)
     {
         const Rota &route = solution.vetRota[i];
         const Bin  &bin = solution.vetBin[i];
+
+        // The positions change between stops: one block of rows per stop
+        if(vetStops && i < (int)vetStops->size() && !(*vetStops)[i].empty())
+        {
+            const StopLoading &stops = (*vetStops)[i];
+            for(int s = 0; s < (int)stops.size(); ++s)
+                for(int j = (route.numPos - 1); j >= 0; --j)
+                    for(const std::array<int, 5> &it : stops[s])
+                        if(instanciaG.vetItens[it[0]].customer == route.vetRota[j])
+                            writeRow(it[0], i + 1, j, it[1], it[2], it[3], it[4], s);
+            continue;
+        }
 
         if(bin.vazio() || route.numPos <= 2)
             continue;
@@ -1407,28 +1564,12 @@ void TesteOroloc3D_NS::writeSoltionOroloc2(const SolucaoNS::Solucao &solution,
             for(int t = 0; t < bin.numItens; ++t)
             {
                 int          itemId = bin.vetItemId[t];
-                std::string &orolocId = instanciaG.vetItens[itemId].oroloc3D_item_id_str;
                 if(instanciaG.vetItens[itemId].customer == customer)
                 {
-                    double px = bin.vetPosItem[t].vetDim[0];
-                    double py = bin.vetPosItem[t].vetDim[1];
-                    double pz = bin.vetPosItem[t].vetDim[2];
-
-                    double dx = instanciaG.vetItens[itemId].getDimRotacionada(0, bin.vetRotacao[t]);
-                    double dy = instanciaG.vetItens[itemId].getDimRotacionada(1, bin.vetRotacao[t]);
-                    double dz = instanciaG.vetItens[itemId].getDimRotacionada(2, bin.vetRotacao[t]);
-
-                    file << std::format(
-                        "{}; {}; {}; {:.2f}; {:.2f}; {:.2f}; {:.2f}; {:.2f}; {:.2f}\n",
-                        orolocId,
-                        (i + 1),
-                        j,
-                        px,
-                        py,
-                        pz,
-                        dx,
-                        dy,
-                        dz);
+                    // one loading for the whole route: stop 0
+                    writeRow(itemId, i + 1, j, bin.vetPosItem[t].vetDim[0],
+                             bin.vetPosItem[t].vetDim[1], bin.vetPosItem[t].vetDim[2],
+                             (int)bin.vetRotacao[t], 0);
 
                     /*
                     vetPos.push_back({px, py, pz, dx, dy, dz});

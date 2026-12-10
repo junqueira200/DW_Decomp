@@ -437,10 +437,12 @@ int VrpTW_DecompLabelingNS::VrpLabelingSubProb::mergeBidirectional(
                                     for(int c = 0; c < nCuts; ++c)
                                         if(both[c])
                                             rc += lF.vetRank1Cut[c].penalty;
-                                    if(rc >= threshold)
-                                        continue;
                                 }
                             }
+                            // General cuts: counters reaching d across (u, v)
+                            rc += rank1JoinPenalty45(*F, *b.label, u, v, lF);
+                            if(rc >= threshold)
+                                continue;
 
                             buildRoute(F, b.label);
                             cands.push_back({rc, route});
@@ -671,6 +673,9 @@ double VrpTW_DecompLabelingNS::VrpLabelingSubProb::
     for(int c = 0; c < lF.sizeVetRank1Cut; ++c)
         lB.vetRank1Cut[c] = lF.vetRank1Cut[c];
     lB.sizeVetRank1Cut = lF.sizeVetRank1Cut;
+    for(int c = 0; c < lF.sizeVetRank1Cut45; ++c)
+        lB.vetRank1Cut45[c] = lF.vetRank1Cut45[c];
+    lB.sizeVetRank1Cut45 = lF.sizeVetRank1Cut45;
     lB.updateRank1CutsData();
     const int nCuts = lF.sizeVetRank1Cut;
 
@@ -829,10 +834,12 @@ double VrpTW_DecompLabelingNS::VrpLabelingSubProb::
                             for(int k = 0; k < nCuts; ++k)
                                 if(both[k])
                                     rc += lF.vetRank1Cut[k].penalty;
-                            if(rc >= best)
-                                continue;
                         }
                     }
+                    // General cuts: counters reaching d across (u, v)
+                    rc += rank1JoinPenalty45(*f.label, *b.label, u, v, lF);
+                    if(rc >= best)
+                        continue;
                     best = rc;
                 }
             }
@@ -890,6 +897,9 @@ int VrpTW_DecompLabelingNS::VrpLabelingSubProb::
         for(int c = 0; c < lF.sizeVetRank1Cut; ++c)
             lB.vetRank1Cut[c] = lF.vetRank1Cut[c];
         lB.sizeVetRank1Cut = lF.sizeVetRank1Cut;
+        for(int c = 0; c < lF.sizeVetRank1Cut45; ++c)
+            lB.vetRank1Cut45[c] = lF.vetRank1Cut45[c];
+        lB.sizeVetRank1Cut45 = lF.sizeVetRank1Cut45;
         lB.updateRank1CutsData();
     }
 

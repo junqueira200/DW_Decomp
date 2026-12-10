@@ -4,6 +4,13 @@
 #
 #   sum_routes floor(visits of the route to S / 2) * lambda_route <= 1
 #
+# General form (R1CutData): multiplier a[i]/d for customer S[i],
+#   sum_routes floor(sum_{visits u ∈ S} a(u) / d) * lambda_route <= rhs = floor(sum(a) / d).
+# The SR cut is a = [1, 1, 1], d = 2, rhs = 1. The C++ labeling prices any cut
+# (setRank1CutsGen: SR cuts in a bitset, the others with one counter per cut), but only the
+# SR cut is separated for now. Larger cuts (Pecin et al. 2017), e.g. |S| = 4 with
+# a = [2, 1, 1, 1], d = 3, need a separation (and a limit: getMaxActiveCuts45).
+#
 # - Columns carry their route (RouteData); Coluna computes each cut coefficient with
 #   computecoeff, same rule as the C++ labeling.
 # - Limited memory (Pecin et al. 2017), R1Memory:
@@ -12,7 +19,7 @@
 #   :arc     memory A (arcs, route direction): traversing an arc outside A resets the
 #            counter (tighter: only the arcs the LP routes use between two visits to S);
 #   :full    no reset.
-#   A visit to S adds 1, at 2 the coefficient grows by 1 and the counter goes back to 0.
+#   A visit to u ∈ S adds a(u); at d the coefficient grows by 1 and the counter loses d.
 #   The coefficient is <= the full-memory one, so the cut stays valid. The memory is built
 #   from the LP routes so that the violation is the same as with full memory (r1Memory /
 #   r1MemoryArcs); a cut that the LP escapes later (violated with full memory, not with its
@@ -47,6 +54,24 @@ const R1LimitedMemory   = R1Memory !== :full
 # env R1_ARC_BOTH = 1 / 0 overrides it (test runs)
 const R1ArcBothDirections = get(ENV, "R1_ARC_BOTH", "0") == "1"
 const R1CutMinAge       = 2      # CutCleanup: remove a rank-1 cut after this many calls with dual 0
+# |S| = 4 cuts, multipliers (2/3, 1/3, 1/3, 1/3) (Pecin et al. 2017), separated by enumeration
+# of the connected 4-sets (see r1Candidates4). env R1_SEP4 = 0 / 1 overrides it (test runs).
+const R1Sep4            = get(ENV, "R1_SEP4", "1") == "1"
+const R1MaxCuts4PerRound = 10    # 4-cuts added per round (own budget), most violated first
+const R1A4              = [2, 1, 1, 1]   # numerators; the 2 goes to one customer of S
+const R1D4              = 3
+# 4-cuts only when the SR rounds tail off (as Pecin et al. 2017 do with the larger cuts):
+#  - root: the master LP closed less than R1Tail4Gap of the gap (PB - LP) per round, on
+#    average over the last R1Tail4Rounds rounds (same measure as the cut stop rule, which
+#    uses CutTailGap = 2% over 3 rounds). From then on they stay on, also in the tree;
+#  - any node: a round where the SR separation finds no violated cut (with room for one):
+#    the 4-cuts are tried in the same round (else Coluna would end the cut rounds).
+# env R1_SEP4_TAIL = 0: 4-cuts in every round (the old rule).
+const R1Sep4Tail        = get(ENV, "R1_SEP4_TAIL", "1") == "1"
+const R1Tail4Rounds     = 2
+const R1Tail4Gap        = parse(Float64, get(ENV, "R1_TAIL4_GAP", "0.05"))   # env: test runs
+const r1Sep4On          = Ref(false)   # the root turned the 4-cuts on (sticky)
+const r1Sep4OnRound     = Ref(0)       # root round where they were turned on (0: never)
 
 # Stop rule for the cut rounds (capacity + rank-1), checked at the start of every cut
 # callback (capacityCutCallback, model.jl). When it fires, no cut is added, so Coluna ends
@@ -60,6 +85,9 @@ const CutTailGap       = 0.02
 # At most this many rank-1 cuts are active in the master: the C++ labeling keeps one bit
 # per cut with sigma < 0 (MaxActiveCuts in LabelingConstants.h, read in rank1Reset!).
 const R1MaxActive       = Ref(0)
+# Same for the general cuts (|S| = 4): one counter byte per cut (MaxActiveCuts45, read in
+# rank1Reset! from getMaxActiveCuts45).
+const R1MaxActive45     = Ref(0)
 
 struct RouteData <: BD.AbstractCustomVarData
     route::Vector{Int}           # 0 c1 ... ck 0
@@ -69,40 +97,67 @@ Base.:(==)(a::RouteData, b::RouteData) = a.route == b.route
 Base.hash(a::RouteData, h::UInt) = hash(a.route, hash(:RouteData, h))
 
 struct R1CutData <: BD.AbstractCustomConstrData
-    S::NTuple{3,Int}             # customers, sorted
+    S::Vector{Int}               # customers (3-cuts: sorted)
     M::BitSet                    # vertex memory, S ⊆ M (R1Memory = :vertex / :full)
     A::Set{NTuple{2,Int}}        # arc memory (R1Memory = :arc)
+    a::Vector{Int}               # multiplier of S[i] is a[i] / d, 1 <= a[i] < d
+    d::Int                       # common denominator
+    rhs::Int                     # floor(sum(a) / d)
 end
+R1CutData(S, M, A, a, d) = R1CutData(S, M, A, a, d, sum(a) ÷ d)
 memSize(d::R1CutData) = R1Memory === :arc ? length(d.A) : length(d.M)
 
-@inline inS(u, S::NTuple{3,Int}) = (u == S[1]) | (u == S[2]) | (u == S[3])
+# The SR cut (multiplier 1/2): the only form separated for now
+const R1A3 = [1, 1, 1]
+const R1D3 = 2
+# Identity of a cut: the same S with the multipliers on other customers is another cut
+r1Key(S, a) = (S, a)
+r1Key(d::R1CutData) = (d.S, d.a)
 
-# Full memory: floor(visits to S / 2) (separation: violation of the plain SR cut)
-@inline function r1CoefFull(route::Vector{Int}, S::NTuple{3,Int})
+# Numerator a(u) of customer u (0 if u ∉ S)
+@inline function r1Mult(u, d::R1CutData)
+    S = d.S
+    for i in eachindex(S)
+        S[i] == u && return d.a[i]
+    end
+    return 0
+end
+
+# Full memory: floor(sum a(u) over the visits to S / d) (SR: floor(visits / 2))
+@inline function r1CoefFull(route::Vector{Int}, d::R1CutData)
     cnt = 0
     for u in route
-        cnt += inS(u, S)
+        cnt += r1Mult(u, d)
     end
-    return cnt ÷ 2
+    return cnt ÷ d.d
+end
+
+# Counter update at a visit: counter < d and a(u) < d, so the coefficient grows by <= 1
+@inline function r1Step(cnt, coef, m, dd)
+    cnt += m
+    cnt >= dd && (coef += 1; cnt -= dd)
+    return cnt, coef
 end
 
 # Vertex memory: the rule of the C++ labeling (reset outside M, then the S update)
-@inline function r1CoefVertex(route::Vector{Int}, S::NTuple{3,Int}, M::BitSet)
+@inline function r1CoefVertex(route::Vector{Int}, d::R1CutData)
+    M = d.M
     cnt = 0; coef = 0
     for u in route
         u == 0 && continue                       # depot: start (counter 0) or end
         if !(u in M)
             cnt = 0                              # left the memory: forget
-        elseif inS(u, S)
-            cnt += 1
-            cnt == 2 && (coef += 1; cnt = 0)
+        else
+            m = r1Mult(u, d)
+            m > 0 && ((cnt, coef) = r1Step(cnt, coef, m, d.d))
         end
     end
     return coef
 end
 
 # Arc memory: the rule of the C++ labeling (state &= keepArc(i, j), then the S update)
-@inline function r1CoefArc(route::Vector{Int}, S::NTuple{3,Int}, A::Set{NTuple{2,Int}})
+@inline function r1CoefArc(route::Vector{Int}, d::R1CutData)
+    A = d.A
     cnt = 0; coef = 0; prev = 0
     for u in route
         if u == 0                                # depot: start (counter 0) or end
@@ -110,55 +165,59 @@ end
             continue
         end
         (prev, u) in A || (cnt = 0)              # arc outside the memory: forget
-        if inS(u, S)
-            cnt += 1
-            cnt == 2 && (coef += 1; cnt = 0)
-        end
+        m = r1Mult(u, d)
+        m > 0 && ((cnt, coef) = r1Step(cnt, coef, m, d.d))
         prev = u
     end
     return coef
 end
 
 @inline r1Coef(route::Vector{Int}, d::R1CutData) =
-    R1Memory === :arc ? r1CoefArc(route, d.S, d.A) : r1CoefVertex(route, d.S, d.M)
+    R1Memory === :arc ? r1CoefArc(route, d) : r1CoefVertex(route, d)
+
+# Walks a route with the full-memory counter and calls f(open, q) for every stretch that
+# adds to the coefficient: open = position of the visit that started the counter (from 0),
+# q = position of the visit where it reaches d. A remainder > 0 after the step continues
+# from q (the stretch up to q is already in the memory). SR: the two paired visits.
+@inline function r1Stretches(f, r::Vector{Int}, d::R1CutData)
+    cnt = 0; open = 0
+    for (q, u) in enumerate(r)
+        m = r1Mult(u, d)
+        m > 0 || continue
+        cnt == 0 && (open = q)
+        cnt += m
+        if cnt >= d.d
+            f(open, q)
+            cnt -= d.d
+            open = cnt > 0 ? q : 0
+        end
+    end
+    return
+end
 
 # Smallest vertex memory that keeps every route at its full-memory coefficient:
-# S + the customers between two visits to S that pair up (counter 1 -> 2).
-function r1Memory(S::NTuple{3,Int}, routes)
-    M = BitSet(S)
+# S + the customers of the stretches that add to the coefficient (r1Stretches).
+function r1Memory(d::R1CutData, routes)
+    M = BitSet(d.S)
     for r in routes
-        open = 0                                 # position of the unpaired visit to S
-        for (q, u) in enumerate(r)
-            inS(u, S) || continue
-            if open == 0
-                open = q
-            else
-                for p in (open + 1):(q - 1)
-                    r[p] != 0 && push!(M, r[p])
-                end
-                open = 0
+        r1Stretches(r, d) do open, q
+            for p in (open + 1):(q - 1)
+                r[p] != 0 && push!(M, r[p])
             end
         end
     end
     return M
 end
 
-# Smallest arc memory that keeps every route at its full-memory coefficient: the arcs
-# between two visits to S that pair up (counter 1 -> 2).
-function r1MemoryArcs(S::NTuple{3,Int}, routes)
+# Smallest arc memory that keeps every route at its full-memory coefficient: the arcs of
+# the stretches that add to the coefficient (r1Stretches).
+function r1MemoryArcs(d::R1CutData, routes)
     A = Set{NTuple{2,Int}}()
     for r in routes
-        open = 0                                 # position of the unpaired visit to S
-        for (q, u) in enumerate(r)
-            inS(u, S) || continue
-            if open == 0
-                open = q
-            else
-                for p in open:(q - 1)
-                    push!(A, (r[p], r[p + 1]))
-                    R1ArcBothDirections && push!(A, (r[p + 1], r[p]))
-                end
-                open = 0
+        r1Stretches(r, d) do open, q
+            for p in open:(q - 1)
+                push!(A, (r[p], r[p + 1]))
+                R1ArcBothDirections && push!(A, (r[p + 1], r[p]))
             end
         end
     end
@@ -194,7 +253,10 @@ end
 
 # Cuts with sigma < 0 in the current pricing round: (cut data, sigma)
 const r1Active   = Tuple{R1CutData,Float64}[]
+const r1CustStart = Cint[]     # cut c: customers r1Custs[r1CustStart[c]+1 .. r1CustStart[c+1]]
 const r1Custs    = Cint[]
+const r1Mults    = Cint[]      # numerators a, same layout as r1Custs
+const r1Denoms   = Cint[]
 const r1Duals    = Float64[]
 const r1Ids      = Cint[]
 const r1MemStart = Cint[]
@@ -203,8 +265,9 @@ const r1Complete = Ref(true)   # false: more cuts with sigma < 0 than the labeli
 
 # Stats: pricing calls with cuts, max cuts in one call, separation rounds, cuts added,
 # positive duals seen (sign check), calls without exact bound (too many cuts),
-# memories enlarged, sum of |M| of the added cuts
-const r1Stats = zeros(Int, 8)
+# memories enlarged, sum of |M| of the added cuts, 4-cuts added
+const r1Stats = zeros(Int, 9)
+const r1Time4 = Ref(0.0)       # time in the 4-set enumeration (s)
 
 # Reads the cut duals and loads them in the C++ library. Call before every solveSpprc.
 function r1LoadPricingCuts!(cbdata)
@@ -231,11 +294,12 @@ function r1LoadPricingCuts!(cbdata)
         end
     end
 
-    empty!(r1Custs); empty!(r1Duals); empty!(r1Ids); empty!(r1MemStart); empty!(r1MemData)
-    push!(r1MemStart, 0)
+    empty!(r1CustStart); empty!(r1Custs); empty!(r1Mults); empty!(r1Denoms)
+    empty!(r1Duals); empty!(r1Ids); empty!(r1MemStart); empty!(r1MemData)
+    push!(r1MemStart, 0); push!(r1CustStart, 0)
     for (k, (d, σ)) in enumerate(r1Active)
-        S = d.S
-        push!(r1Custs, S[1], S[2], S[3]); push!(r1Duals, σ); push!(r1Ids, k)
+        append!(r1Custs, d.S); append!(r1Mults, d.a); push!(r1CustStart, length(r1Custs))
+        push!(r1Denoms, d.d); push!(r1Duals, σ); push!(r1Ids, k)
         if R1Memory === :arc
             for (i, j) in d.A
                 push!(r1MemData, i, j)
@@ -246,15 +310,11 @@ function r1LoadPricingCuts!(cbdata)
             push!(r1MemStart, length(r1MemData))
         end
     end
-    loaded = if R1Memory === :arc
-        ccall((:setRank1CutsArc, LIB), Cint,
-              (Cint, Ptr{Cint}, Ptr{Cdouble}, Ptr{Cint}, Ptr{Cint}, Ptr{Cint}),
-              length(r1Duals), r1Custs, r1Duals, r1Ids, r1MemStart, r1MemData)
-    else
-        ccall((:setRank1Cuts, LIB), Cint,
-              (Cint, Ptr{Cint}, Ptr{Cdouble}, Ptr{Cint}, Ptr{Cint}, Ptr{Cint}),
-              length(r1Duals), r1Custs, r1Duals, r1Ids, r1MemStart, r1MemData)
-    end
+    loaded = ccall((:setRank1CutsGen, LIB), Cint,
+                   (Cint, Ptr{Cint}, Ptr{Cint}, Ptr{Cint}, Ptr{Cint}, Ptr{Cdouble}, Ptr{Cint},
+                    Ptr{Cint}, Ptr{Cint}, Cint),
+                   length(r1Duals), r1CustStart, r1Custs, r1Mults, r1Denoms, r1Duals, r1Ids,
+                   r1MemStart, r1MemData, R1Memory === :arc ? 1 : 0)
     r1Complete[] = loaded >= 0
     r1Complete[] || (r1Stats[6] += 1)
     if !isempty(r1Active)
@@ -283,10 +343,10 @@ function r1Separate(cbdata, model, n::Int)
     MP     = Coluna.MathProg
     master = cbdata.form
 
-    activeConstrs = Dict{NTuple{3,Int},Any}()      # S -> active constraint
+    activeConstrs = Dict{Tuple{Vector{Int},Vector{Int}},Any}()   # (S, a) -> active constraint
     for (_, constr) in MP.getconstrs(master)
         constr.custom_data isa R1CutData || continue
-        MP.iscuractive(master, constr) && (activeConstrs[constr.custom_data.S] = constr)
+        MP.iscuractive(master, constr) && (activeConstrs[r1Key(constr.custom_data)] = constr)
     end
 
     # Columns with value > 0: routes and visits per customer
@@ -306,38 +366,44 @@ function r1Separate(cbdata, model, n::Int)
     end
     isempty(vals) && return 0
 
-    lim       = 1.0 + R1MinViolation
+    lim       = 1.0 + R1MinViolation  # new SR cuts (rhs 1)
     fullM     = BitSet(1:(n - 1))
-    memoryOf(S) = R1Memory === :arc    ? R1CutData(S, BitSet(S), r1MemoryArcs(S, routes)) :
-                  R1Memory === :vertex ? R1CutData(S, r1Memory(S, routes), noArcs) :
-                                         R1CutData(S, fullM, noArcs)
+    # New cut with multipliers a/dd and the memory of the current LP routes
+    function createR1Cut(S, a, dd)
+        full = R1CutData(S, fullM, noArcs, a, dd)
+        R1Memory === :arc    && return R1CutData(S, BitSet(S), r1MemoryArcs(full, routes), a, dd)
+        R1Memory === :vertex && return R1CutData(S, r1Memory(full, routes), noArcs, a, dd)
+        return full
+    end
+
     added     = 0
-    violEnl   = Float64[]          # true violations (lhs - 1, LP values) of the enlarged cuts
+    violEnl   = Float64[]          # true violations (lhs - rhs, LP values) of the enlarged cuts
     violNew   = Float64[]          # true violations of the new cuts
     nCands    = 0
 
     # Active cuts the LP escapes through the memory (violated with full memory, not with M):
     # replaced by a cut with a larger memory; the old one is deactivated.
     if R1LimitedMemory
-        for (S, constr) in collect(activeConstrs)
+        for (_, constr) in collect(activeConstrs)
             (R1EnlargeInBudget && added >= R1MaxCutsPerRound) && break
             old = constr.custom_data
             lhsFull = 0.0; lhsM = 0.0
             for c in eachindex(vals)
-                lhsFull += vals[c] * r1CoefFull(routes[c], S)
+                lhsFull += vals[c] * r1CoefFull(routes[c], old)
                 lhsM    += vals[c] * r1Coef(routes[c], old)
             end
-            (lhsFull > lim && lhsM <= 1.0 + 1e-6) || continue
-            newd = R1Memory === :arc ? R1CutData(S, old.M, union(old.A, r1MemoryArcs(S, routes))) :
-                                      R1CutData(S, union(old.M, r1Memory(S, routes)), noArcs)
+            (lhsFull > old.rhs + R1MinViolation && lhsM <= old.rhs + 1e-6) || continue
+            newd = R1Memory === :arc ?
+                R1CutData(old.S, old.M, union(old.A, r1MemoryArcs(old, routes)), old.a, old.d) :
+                R1CutData(old.S, union(old.M, r1Memory(old, routes)), noArcs, old.a, old.d)
             lhsNew = 0.0
             for c in eachindex(vals)
                 lhsNew += vals[c] * r1Coef(routes[c], newd)
             end
-            push!(violEnl, lhsNew - 1.0)
+            push!(violEnl, lhsNew - newd.rhs)
             MP.deactivate!(master, constr)
             MOI.submit(model, MOI.UserCut(cbdata),
-                       JuMP.ScalarConstraint(JuMP.AffExpr(0.0), MOI.LessThan(1.0)),
+                       JuMP.ScalarConstraint(JuMP.AffExpr(0.0), MOI.LessThan(Float64(newd.rhs))),
                        newd)
             added += 1
             r1Stats[7] += 1
@@ -345,13 +411,17 @@ function r1Separate(cbdata, model, n::Int)
         end
     end
 
-    # an enlargement replaces a cut: the number of active cuts does not change
-    room = min(R1MaxCutsPerRound - (R1EnlargeInBudget ? added : 0),
-               R1MaxActive[] - length(activeConstrs))
-    if room <= 0
+    # an enlargement replaces a cut: the number of active cuts does not change.
+    # SR cuts and general cuts have their own limits (bitset / counter bytes in the labeling).
+    nActive45 = count(k -> k[2] != R1A3, keys(activeConstrs))
+    nActiveSr = length(activeConstrs) - nActive45
+    room  = min(R1MaxCutsPerRound - (R1EnlargeInBudget ? added : 0), R1MaxActive[] - nActiveSr)
+    room4 = R1Sep4 ? min(R1MaxCuts4PerRound, R1MaxActive45[] - nActive45) : 0
+    want4 = r1Sep4Wanted()                # SR rounds tailing off (or the root turned them on)
+    if room <= 0 && (room4 <= 0 || !want4)
         r1Stats[3] += 1
         r1PrintRound(violNew, violEnl, nCands, length(activeConstrs),
-                     room <= 0 && R1EnlargeInBudget && added >= R1MaxCutsPerRound ?
+                     R1EnlargeInBudget && added >= R1MaxCutsPerRound ?
                          "per-round limit used by the enlargements"
                                                 : "active-cut limit reached")
         return added
@@ -360,21 +430,24 @@ function r1Separate(cbdata, model, n::Int)
     # Upper bound of the lhs of S = {i,j,k}: W(i,j) + W(i,k) + W(j,k) + D(i) + D(j) + D(k)
     # with W(i,j) = sum val*a_i*a_j and D(i) = sum val*floor(a_i/2)
     # (floor((a+b+c)/2) <= ab + ac + bc + floor(a/2) + floor(b/2) + floor(c/2)).
-    W = zeros(n, n); D = zeros(n)
+    # D3(i) = sum val*floor(2 a_i/3): same bound for the 4-cuts (r1Candidates4).
+    W = zeros(n, n); D = zeros(n); D3 = zeros(n)
     V = zeros(Int, length(vals), n)
     for (c, lst) in enumerate(lists)
         v = vals[c]
         for (i, a) in lst
             V[c, i] = a
-            D[i] += v * (a ÷ 2)
+            D[i]  += v * (a ÷ 2)
+            D3[i] += v * ((2 * a) ÷ 3)
             for (j, b) in lst
                 i < j && (W[i, j] += v * a * b; W[j, i] = W[i, j])
             end
         end
     end
 
-    cands = Tuple{Float64,NTuple{3,Int}}[]
-    for i in 1:(n - 1), j in (i + 1):(n - 1)
+    # SR cuts (|S| = 3, a = R1A3, d = R1D3, rhs 1)
+    cands = Tuple{Float64,Vector{Int}}[]
+    for i in 1:(room > 0 ? n - 1 : 0), j in (i + 1):(n - 1)   # no room: no SR enumeration
         wij = W[i, j] + D[i] + D[j]
         for k in (j + 1):(n - 1)
             wij + W[i, k] + W[j, k] + D[k] > lim || continue
@@ -383,8 +456,9 @@ function r1Separate(cbdata, model, n::Int)
                 s = V[c, i] + V[c, j] + V[c, k]
                 s >= 2 && (lhs += vals[c] * (s ÷ 2))
             end
-            S = (i, j, k)
-            (lhs > lim && !haskey(activeConstrs, S)) && push!(cands, (lhs, S))
+            lhs > lim || continue
+            S = [i, j, k]                         # allocated only for violated triples
+            haskey(activeConstrs, r1Key(S, R1A3)) || push!(cands, (lhs, S))
         end
     end
 
@@ -392,31 +466,166 @@ function r1Separate(cbdata, model, n::Int)
     nNew = 0
     for (lhs, S) in cands
         nNew >= room && break
-        d = memoryOf(S)
+        d = createR1Cut(S, R1A3, R1D3)
         MOI.submit(model, MOI.UserCut(cbdata),
-                   JuMP.ScalarConstraint(JuMP.AffExpr(0.0), MOI.LessThan(1.0)), d)
+                   JuMP.ScalarConstraint(JuMP.AffExpr(0.0), MOI.LessThan(Float64(d.rhs))), d)
         nNew += 1
         r1Stats[8] += memSize(d)
-        push!(violNew, lhs - 1.0)
+        push!(violNew, lhs - d.rhs)
     end
     nCands = length(cands)
-    added += nNew
+
+    # 4-cuts (|S| = 4, a = R1A4 with the 2 on one customer, d = R1D4, rhs 1)
+    # No violated SR cut although there was room: the SR rounds are over, try the 4-cuts now.
+    if !want4 && R1Sep4 && room > 0 && nCands == 0
+        want4 = true
+        if !rootDone[] && !r1Sep4On[]
+            r1Sep4On[] = true
+            r1Sep4OnRound[] = length(rootLpHist)
+            println("Rank-1: no violated SR cut at the root, 4-cuts on (round ",
+                    r1Sep4OnRound[], ")")
+        end
+    end
+    viol4 = Float64[]; nCands4 = 0
+    if room4 > 0 && want4
+        t0 = time()
+        cands4 = r1Candidates4(n, vals, V, W, D3, lim, activeConstrs)
+        r1Time4[] += time() - t0
+        nCands4 = length(cands4)
+        sort!(cands4, by = first, rev = true)
+        for (lhs, S, a) in cands4
+            length(viol4) >= room4 && break
+            d = createR1Cut(S, a, R1D4)
+            MOI.submit(model, MOI.UserCut(cbdata),
+                       JuMP.ScalarConstraint(JuMP.AffExpr(0.0), MOI.LessThan(Float64(d.rhs))), d)
+            r1Stats[8] += memSize(d)
+            push!(viol4, lhs - d.rhs)
+        end
+    end
+
+    added += nNew + length(viol4)
     r1Stats[3] += 1
-    r1Stats[4] += nNew
-    r1PrintRound(violNew, violEnl, nCands, length(activeConstrs), "")
+    r1Stats[4] += nNew + length(viol4)
+    r1Stats[9] += length(viol4)
+    r1PrintRound(violNew, violEnl, nCands, length(activeConstrs), "";
+                 viol4 = viol4, nCands4 = nCands4, sep4 = room4 > 0 && want4)
     return added
+end
+
+# Separate the 4-cuts in this round? (see R1Sep4Tail). Root: checks the tailing off of the
+# master LP over the last rounds (rootLpHist, filled by cutStopRule at the start of the same
+# cut callback) and turns the 4-cuts on for good. Tree: only if the root turned them on.
+function r1Sep4Wanted()
+    R1Sep4 || return false
+    R1Sep4Tail || return true
+    r1Sep4On[] && return true
+    rootDone[] && return false
+    k = length(rootLpHist)
+    (k > R1Tail4Rounds && isfinite(ubArcFixing[])) || return false
+    old  = rootLpHist[k - R1Tail4Rounds]
+    gap0 = ubArcFixing[] - old
+    closed = gap0 > 1e-9 ? (rootLpHist[k] - old) / gap0 / R1Tail4Rounds : 1.0
+    closed < R1Tail4Gap || return false
+    r1Sep4On[] = true
+    r1Sep4OnRound[] = k
+    println("Rank-1: SR rounds tail off (", round(100 * closed, digits = 2),
+            "% of the gap per round over the last ", R1Tail4Rounds, " rounds, LP ",
+            round(rootLpHist[k], digits = 4), "), 4-cuts on (root round ", k, ")")
+    flush(stdout)
+    return true
+end
+
+# Violated 4-cuts by enumeration: S = {i < j < k < l}, multipliers 2/3 on one customer t ∈ S
+# and 1/3 on the others, rhs 1:
+#   lhs_t(S) = sum_c val_c * floor((V[c,i] + V[c,j] + V[c,k] + V[c,l] + V[c,t]) / 3).
+# For each S only the best t is kept. Returns (lhs, S, a) with lhs > lim, not active.
+#
+# Pruning: for a route with visits v_u to S and weights w_u <= 2,
+#   floor(sum w_u v_u / 3) <= sum_{x<y in S} v_x v_y + sum_u floor(2 v_u / 3),
+# (one customer visited: floor(w v/3) <= floor(2v/3); two or more: the products are
+# >= sum v - 1 >= floor(2 sum v / 3)), so lhs_t(S) <= sum of the 6 W + sum of the 4 D3.
+# Only connected sets: every customer of S shares an LP route with another one (else the
+# cut is a weaker 3-cut in disguise), so l must have W > 0 with i, j or k.
+function r1Candidates4(n::Int, vals::Vector{Float64}, V::Matrix{Int}, W::Matrix{Float64},
+                       D3::Vector{Float64}, lim::Float64, activeConstrs)
+    cands = Tuple{Float64,Vector{Int},Vector{Int}}[]
+    nR = length(vals)
+    # Neighbours (W > 0) and the largest W of each customer: bound before the l loop
+    nb   = [Int[] for _ in 1:n]
+    wMax = zeros(n)
+    for u in 1:(n - 1), w in 1:(n - 1)
+        if u != w && W[u, w] > 1e-9
+            push!(nb[u], w)
+            wMax[u] = max(wMax[u], W[u, w])
+        end
+    end
+    d3Max = maximum(D3)
+    # routes visiting each customer
+    routesOf = [Int[] for _ in 1:n]
+    for c in 1:nR, u in 1:(n - 1)
+        V[c, u] > 0 && push!(routesOf[u], c)
+    end
+    isL = falses(n)                      # candidate l of the current triple
+    mark = zeros(Int, nR)                # route already counted for the current S
+    stamp = 0
+
+    for i in 1:(n - 1), j in (i + 1):(n - 1)
+        bij = W[i, j] + D3[i] + D3[j]
+        for k in (j + 1):(n - 1)
+            tri = bij + W[i, k] + W[j, k] + D3[k]
+            # best possible l: W with each of i, j, k plus its D3
+            tri + wMax[i] + wMax[j] + wMax[k] + d3Max > lim || continue
+
+            # candidates l > k connected to the triple
+            lsList = Int[]
+            for u in (i, j, k), l in nb[u]
+                (l > k && !isL[l]) && (isL[l] = true; push!(lsList, l))
+            end
+            for l in lsList
+                isL[l] = false
+                tri + W[i, l] + W[j, l] + W[k, l] + D3[l] > lim || continue
+                # connected: i, j, k each share a route with another customer of S
+                (W[i, j] + W[i, k] + W[i, l] > 0 && W[j, i] + W[j, k] + W[j, l] > 0 &&
+                 W[k, i] + W[k, j] + W[k, l] > 0) || continue
+
+                # exact lhs for the 4 positions of the 2/3, over the routes visiting S
+                stamp += 1
+                l1 = l2 = l3 = l4 = 0.0
+                for u in (i, j, k, l), c in routesOf[u]
+                    mark[c] == stamp && continue
+                    mark[c] = stamp
+                    a, b, e, f = V[c, i], V[c, j], V[c, k], V[c, l]
+                    s = a + b + e + f
+                    s + max(a, b, e, f) >= 3 || continue
+                    v = vals[c]
+                    l1 += v * ((s + a) ÷ 3); l2 += v * ((s + b) ÷ 3)
+                    l3 += v * ((s + e) ÷ 3); l4 += v * ((s + f) ÷ 3)
+                end
+                best = max(l1, l2, l3, l4)
+                best > lim || continue
+                t = best == l1 ? 1 : best == l2 ? 2 : best == l3 ? 3 : 4
+                S = [i, j, k, l]
+                a = [1, 1, 1, 1]; a[t] = 2
+                haskey(activeConstrs, r1Key(S, a)) || push!(cands, (best, S, a))
+            end
+        end
+    end
+    return cands
 end
 
 # One line per separation round with the true violations (lhs - 1 with the LP values of
 # the columns). Coluna's own "avg. viol." line is wrong for these cuts: it adds the
 # coefficient of every master column without its value.
-function r1PrintRound(violNew, violEnl, nCands, nActive, noRoom::String)
+function r1PrintRound(violNew, violEnl, nCands, nActive, noRoom::String;
+                      viol4 = Float64[], nCands4 = 0, sep4 = false)
     st(v) = isempty(v) ? "" :
         string(" (avg. viol. ", round(sum(v) / length(v), digits = 3),
                ", max. viol. ", round(maximum(v), digits = 3), ")")
     # noRoom != "": no room for new cuts, the triples were not enumerated
     println("Rank-1 separation: ", length(violNew), " new cuts", st(violNew),
             isempty(noRoom) ? string(" of ", nCands, " violated") : "",
+            sep4 ? string("; ", length(viol4), " new 4-cuts", st(viol4), " of ", nCands4,
+                          " violated") : "",
             "; ", length(violEnl), " memories enlarged", st(violEnl),
             "; ", nActive, " active before the round",
             isempty(noRoom) ? "" : string(" (no new cuts: ", noRoom, ")"))
@@ -467,6 +676,10 @@ function rank1Reset!()
     fill!(r1Stats, 0)
     r1Complete[] = true
     R1MaxActive[] = ccall((:getMaxActiveCuts, LIB), Cint, ())
+    R1MaxActive45[] = ccall((:getMaxActiveCuts45, LIB), Cint, ())
+    r1Time4[] = 0.0
+    r1Sep4On[] = false
+    r1Sep4OnRound[] = 0
     return
 end
 
@@ -477,6 +690,12 @@ function rank1Print()
     println("Rank-1 cuts: ", r1Stats[4], " added in ", r1Stats[3], " separation rounds",
             " (max ", R1MaxCutsPerRound, " per round, ", R1MaxActive[], " active)")
     println("  pricing calls with cuts: ", r1Stats[1], ", max cuts with dual < 0: ", r1Stats[2])
+    R1Sep4 && println("  4-cuts (2/3, 1/3, 1/3, 1/3): ", r1Stats[9], " added (max ",
+                      R1MaxCuts4PerRound, " per round, ", R1MaxActive45[], " active), ",
+                      "enumeration ", round(r1Time4[], digits = 2), " s; ",
+                      !R1Sep4Tail ? "every round" :
+                      r1Sep4On[] ? string("on from root round ", r1Sep4OnRound[]) :
+                                   "never turned on at the root")
     R1LimitedMemory && println("  limited ", R1Memory,
                                R1Memory === :arc && R1ArcBothDirections ? " (both directions)" : "",
                                " memory: ", r1Stats[7],

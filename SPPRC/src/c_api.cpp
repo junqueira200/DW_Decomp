@@ -395,34 +395,76 @@ int getMaxNumberOfRoutes()
     return NumMaxSolSubProb;
 }
 
-// Loads the cuts with sigma < 0. arcMemory = false: memory c = memData[memStart[c] ..
-// memStart[c+1]-1] (customers); true: memory c = the arcs (memData[2p], memData[2p+1]) for
-// p in memStart[c] .. memStart[c+1]-1.
-static int loadRank1Cuts(int numCuts, const int* custs, const double* duals, const int* ids,
+// Loads the cuts with sigma < 0. Cut c: customers custs[custStart[c] .. custStart[c+1]-1]
+// with multipliers mults[...] / denoms[c]. arcMemory = false: memory c = memData[memStart[c]
+// .. memStart[c+1]-1] (customers); true: memory c = the arcs (memData[2p], memData[2p+1])
+// for p in memStart[c] .. memStart[c+1]-1. See setRank1CutsGen in c_api.h.
+static int loadRank1Cuts(int numCuts, const int* custStart, const int* custs, const int* mults,
+                         const int* denoms, const double* duals, const int* ids,
                          const int* memStart, const int* memData, bool arcMemory)
 {
     LabelingData& ld = vrpLabelingSubProb->labelingDataForward;
     const int n = instanceVrptw.numClientes;
 
-    int numNeg = 0;
+    // Check every cut (also those with sigma >= 0: the data must be right anyway).
+    // isSr[c]: the SR cut (|S| = 3, a = 1, d = 2) -> bitset group; else general group.
+    static std::vector<char> isSr;
+    isSr.assign(numCuts, 0);
+    int numNegSr = 0, numNeg45 = 0;
     for(int c = 0; c < numCuts; ++c)
-        numNeg += (duals[c] < -1e-9);
+    {
+        const int size = custStart[c + 1] - custStart[c];
+        const int d = denoms[c];
+        if(size < 3 || size > 5 || d < 2)
+        {
+            std::printf("setRank1Cuts: cut %d has |S| = %d, d = %d (|S| = 3..5, d >= 2)\n",
+                        c, size, d);
+            PRINT_THROW();
+        }
+        bool sr = (size == 3 && d == 2);
+        for(int i = 0; i < size; ++i)
+        {
+            const int cust = custs[custStart[c] + i];
+            const int a = mults[custStart[c] + i];
+            if(cust <= 0 || cust >= n)
+            {
+                std::printf("setRank1Cuts: customer %d out of range (n = %d)\n", cust, n);
+                PRINT_THROW();
+            }
+            if(a < 1 || a >= d)
+            {
+                std::printf("setRank1Cuts: cut %d, multiplier %d/%d (1 <= a < d)\n", c, a, d);
+                PRINT_THROW();
+            }
+            for(int k = 0; k < i; ++k)
+                if(custs[custStart[c] + k] == cust)
+                {
+                    std::printf("setRank1Cuts: cut %d has customer %d twice\n", c, cust);
+                    PRINT_THROW();
+                }
+            sr = sr && (a == 1);
+        }
+        isSr[c] = sr;
+        if(duals[c] < -1e-9)
+            (sr ? numNegSr : numNeg45) += 1;
+    }
 
-    if(numNeg > MaxActiveCuts)
+    if(numNegSr > MaxActiveCuts || numNeg45 > MaxActiveCuts45)
     {
         ld.sizeVetRank1Cut = 0;
+        ld.sizeVetRank1Cut45 = 0;
         updateNgHotCustomers(ld, n);
         return -1;
     }
 
-    int k = 0;
+    int k = 0, k45 = 0;
     for(int c = 0; c < numCuts; ++c)
     {
         const double pen = -duals[c];           // sign fixed here: penalty >= 0
         if(pen <= 1e-9)
             continue;
 
-        Rank1Cut& r = ld.vetRank1Cut[k];
+        Rank1Cut& r = isSr[c] ? ld.vetRank1Cut[k++] : ld.vetRank1Cut45[k45++];
         r.S.reset();
         r.memory.reset();
         r.memArcs.clear();
@@ -453,46 +495,73 @@ static int loadRank1Cuts(int numCuts, const int* custs, const double* duals, con
                 r.memory.set(v);
             }
         }
-        for(int i = 0; i < 3; ++i)
+        const int size = custStart[c + 1] - custStart[c];
+        for(int i = 0; i < size; ++i)
         {
-            const int cust = custs[3*c + i];
-            if(cust <= 0 || cust >= n)
-            {
-                std::printf("setRank1Cuts: customer %d out of range (n = %d)\n", cust, n);
-                PRINT_THROW();
-            }
+            const int cust = custs[custStart[c] + i];
             r.vetS[i] = cust;
+            r.vetA[i] = mults[custStart[c] + i];
             r.S.set(cust);
             if(!arcMemory)
                 r.memory.set(cust);             // S ⊆ memory
         }
-        r.sizeVetS = 3;
+        r.sizeVetS = size;
+        r.d        = denoms[c];
         r.penalty  = pen;
         r.colunaId = ids[c];
-        ++k;
     }
 
-    ld.sizeVetRank1Cut = k;                     // updateRank1CutsData() runs in the pricing
+    ld.sizeVetRank1Cut   = k;                   // updateRank1CutsData() runs in the pricing
+    ld.sizeVetRank1Cut45 = k45;
     updateNgHotCustomers(ld, n);
-    return k;
+    return k + k45;
+}
+
+// The SR cuts of setRank1Cuts / setRank1CutsArc: custs has 3 customers per cut, a = 1, d = 2.
+static int loadSrCuts(int numCuts, const int* custs, const double* duals, const int* ids,
+                      const int* memStart, const int* memData, bool arcMemory)
+{
+    static std::vector<int> custStart, mults, denoms;
+    custStart.resize(numCuts + 1);
+    for(int c = 0; c <= numCuts; ++c)
+        custStart[c] = 3 * c;
+    mults.assign(3 * numCuts, 1);
+    denoms.assign(numCuts, 2);
+    return loadRank1Cuts(numCuts, custStart.data(), custs, mults.data(), denoms.data(), duals,
+                         ids, memStart, memData, arcMemory);
 }
 
 extern "C"
 int setRank1Cuts(int numCuts, const int* custs, const double* duals, const int* ids,
                  const int* memStart, const int* memCusts)
 {
-    return loadRank1Cuts(numCuts, custs, duals, ids, memStart, memCusts, false);
+    return loadSrCuts(numCuts, custs, duals, ids, memStart, memCusts, false);
 }
 
 extern "C"
 int setRank1CutsArc(int numCuts, const int* custs, const double* duals, const int* ids,
                     const int* memStart, const int* memArcs)
 {
-    return loadRank1Cuts(numCuts, custs, duals, ids, memStart, memArcs, true);
+    return loadSrCuts(numCuts, custs, duals, ids, memStart, memArcs, true);
+}
+
+extern "C"
+int setRank1CutsGen(int numCuts, const int* custStart, const int* custs, const int* mults,
+                    const int* denoms, const double* duals, const int* ids,
+                    const int* memStart, const int* memData, int arcMemory)
+{
+    return loadRank1Cuts(numCuts, custStart, custs, mults, denoms, duals, ids, memStart,
+                         memData, arcMemory != 0);
 }
 
 extern "C"
 int getMaxActiveCuts()
 {
     return MaxActiveCuts;
+}
+
+extern "C"
+int getMaxActiveCuts45()
+{
+    return MaxActiveCuts45;
 }

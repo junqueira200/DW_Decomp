@@ -187,8 +187,9 @@ void removeFromBucket(int i, Bucket* bucket)
     bucket->sizeVetPtrLabel -= 1;
 }
 
-// Rank-1 cuts: penalties that l0 may still pay and l1 not (counter 1 in l0, 0 in l1).
-// l0 can only dominate l1 if cost(l0) + extra <= cost(l1).
+// Rank-1 cuts: penalties that l0 may still pay and l1 not. SR cuts: counter 1 in l0, 0 in
+// l1. General cuts: counter of l0 > counter of l1 (with the same future visits l0 reaches d
+// at most once more than l1). l0 can only dominate l1 if cost(l0) + extra <= cost(l1).
 INLINE
 FloatType rank1Extra(const Label &l0, const Label &l1, const LabelingData &lData)
 {
@@ -204,6 +205,12 @@ FloatType rank1Extra(const Label &l0, const Label &l1, const LabelingData &lData
                     extra += lData.vetRank1Cut[s].penalty;
             }
         }
+    }
+    const int n45 = lData.sizeVetRank1Cut45;
+    for(int k = 0; k < n45; ++k)
+    {
+        if(l0.rank1Counter[k] > l1.rank1Counter[k])
+            extra += lData.vetRank1Cut45[k].penalty;
     }
     return extra;
 }

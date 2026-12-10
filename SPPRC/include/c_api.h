@@ -67,6 +67,21 @@ extern "C"
     // outside the memory resets the counter of the cut.
     int setRank1CutsArc(int numCuts, const int* custs, const double* duals, const int* ids,
                         const int* memStart, const int* memArcs);
+    // General rank-1 cuts (|S| = 3, 4 or 5, multipliers a / d). Cut c has the customers
+    // custs[custStart[c] .. custStart[c+1]-1] with multipliers mults[same range] / denoms[c]
+    // (custStart has numCuts+1 entries; 1 <= mult < denom; distinct customers 1..n-1).
+    // Memory as in setRank1Cuts (arcMemory = 0: customers memData[memStart[c] ..
+    // memStart[c+1]-1]) or setRank1CutsArc (arcMemory = 1: arcs (memData[2p], memData[2p+1]),
+    // p = memStart[c] .. memStart[c+1]-1).
+    // SR cuts (|S| = 3, a = 1, d = 2) go to the bitset of the labeling, the others to the
+    // general group (one counter per cut in the label).
+    // Returns the number of cuts loaded (both groups); -1 if more than MaxActiveCuts SR cuts
+    // or more than MaxActiveCuts45 general cuts have sigma < 0 (then no cut is loaded).
+    // Invalid data throws.
+    int setRank1CutsGen(int numCuts, const int* custStart, const int* custs, const int* mults,
+                        const int* denoms, const double* duals, const int* ids,
+                        const int* memStart, const int* memData, int arcMemory);
+    int getMaxActiveCuts45();
     int getMaxActiveCuts();
 }
 
