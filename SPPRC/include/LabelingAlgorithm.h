@@ -15,6 +15,7 @@
 #include "LabelingConstants.h"
 #include <Eigen/Eigen>
 #include <bitset>
+#include "psimd.h"
 #include <boost/array.hpp>
 #include <boost/container/set.hpp>
 #include <boost/unordered_set.hpp>
@@ -190,27 +191,55 @@ void removeFromBucket(int i, Bucket* bucket)
 // Rank-1 cuts: penalties that l0 may still pay and l1 not. SR cuts: counter 1 in l0, 0 in
 // l1. General cuts: counter of l0 > counter of l1 (with the same future visits l0 reaches d
 // at most once more than l1). l0 can only dominate l1 if cost(l0) + extra <= cost(l1).
+//
+// Both parts visit only the cuts that pay (set bits of a mask, lowest first, so the sum is in
+// the same order as a plain loop over the cuts) and read the dense penalty arrays.
+//  - SR: the bitset is read as 64-bit words (bit s = bit s%64 of word s/64, the layout of
+//    libc++ and libstdc++); only the words that hold active cuts are scanned.
+//  - General: 32 counters per step with psimd: unsigned byte compare c0 > c1 (cmpgt_u8x32) and
+//    movemask, so bit j of the mask is counter base + j (AVX2: one 256-bit compare; NEON: two
+//    128-bit cmhi).
+static_assert(sizeof(std::bitset<MaxActiveCuts>) == MaxActiveCuts / 8 && MaxActiveCuts % 64 == 0,
+              "rank1Extra reads the SR bitset as 64-bit words");
+static_assert(MaxActiveCuts45 % 32 == 0, "rank1Extra compares 32 counters at a time");
+
 INLINE
 FloatType rank1Extra(const Label &l0, const Label &l1, const LabelingData &lData)
 {
     FloatType extra = 0.0;
-    if(lData.sizeVetRank1Cut > 0)
+    const int nSr = lData.sizeVetRank1Cut;
+    if(nSr > 0)
     {
-        const auto diff = l0.rank1State & ~l1.rank1State;
-        if(diff.any())
+        constexpr int NumWords = MaxActiveCuts / 64;
+        uint64_t w0[NumWords], w1[NumWords];
+        std::memcpy(w0, &l0.rank1State, sizeof(w0));
+        std::memcpy(w1, &l1.rank1State, sizeof(w1));
+        const int nWords = (nSr + 63) >> 6;
+        for(int w = 0; w < nWords; ++w)
         {
-            for(int s = 0; s < lData.sizeVetRank1Cut; ++s)
+            uint64_t diff = w0[w] & ~w1[w];
+            while(diff)
             {
-                if(diff[s])
-                    extra += lData.vetRank1Cut[s].penalty;
+                extra += lData.rank1Penalty[(w << 6) + std::countr_zero(diff)];
+                diff &= diff - 1;
             }
         }
     }
+
     const int n45 = lData.sizeVetRank1Cut45;
-    for(int k = 0; k < n45; ++k)
+    if(n45 > 0)
     {
-        if(l0.rank1Counter[k] > l1.rank1Counter[k])
-            extra += lData.vetRank1Cut45[k].penalty;
+        for(int base = 0; base < n45; base += 32)
+        {
+            uint32_t mask = psimd_movemask_u8x32(psimd_cmpgt_u8x32(
+                psimd_loadu_u8x32(l0.rank1Counter.data() + base),
+                psimd_loadu_u8x32(l1.rank1Counter.data() + base)));
+            while(mask)
+            {
+                extra += lData.rank1Penalty45[base + std::countr_zero(mask)];
+                mask &= mask - 1;
+            }
+        }
     }
     return extra;
 }

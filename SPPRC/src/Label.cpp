@@ -430,7 +430,7 @@ void buildRank1Index(const Vector<LabelingAlgorithmNS::Rank1Cut> &cuts, int numC
             cutsOfCust[cust][next] = cut;
             if(multOfCust)
             {
-                if(r.vetA[i] < 1 || r.vetA[i] >= r.d)
+                if(r.vetA[i] < 1 || r.vetA[i] >= r.d || r.d > MaxRank1D)
                 {
                     std::printf("Error, %s cut %d: multiplier %d/%d\n", name, cut, r.vetA[i], r.d);
                     PRINT_THROW();
@@ -486,6 +486,14 @@ void LabelingAlgorithmNS::LabelingData::updateRank1CutsData()
     buildRank1Index(vetRank1Cut45, sizeVetRank1Cut45, 3, 5, numCust, rank1Transposed,
                     rank1CutsOfCust45, sizeRank1CutsOfCust45, &rank1MultOfCust45,
                     rank1KeepArc45, "general");
+
+    // Dense penalties for rank1Extra (0 past the active cuts)
+    rank1Penalty.fill(0.0);
+    for(int c = 0; c < sizeVetRank1Cut; ++c)
+        rank1Penalty[c] = vetRank1Cut[c].penalty;
+    rank1Penalty45.fill(0.0);
+    for(int k = 0; k < sizeVetRank1Cut45; ++k)
+        rank1Penalty45[k] = vetRank1Cut45[k].penalty;
 }
 
 /// Ret ALL data related with Rank1Cuts (also the cuts)
@@ -495,4 +503,6 @@ void LabelingAlgorithmNS::LabelingData::resetRank1CutsData()
     sizeVetRank1Cut = 0;
     sizeRank1CutsOfCust45.setAll(0);
     sizeVetRank1Cut45 = 0;
+    rank1Penalty.fill(0.0);
+    rank1Penalty45.fill(0.0);
 }

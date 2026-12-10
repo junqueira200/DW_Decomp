@@ -415,10 +415,10 @@ static int loadRank1Cuts(int numCuts, const int* custStart, const int* custs, co
     {
         const int size = custStart[c + 1] - custStart[c];
         const int d = denoms[c];
-        if(size < 3 || size > 5 || d < 2)
+        if(size < 3 || size > 5 || d < 2 || d > MaxRank1D)
         {
-            std::printf("setRank1Cuts: cut %d has |S| = %d, d = %d (|S| = 3..5, d >= 2)\n",
-                        c, size, d);
+            std::printf("setRank1Cuts: cut %d has |S| = %d, d = %d (|S| = 3..5, 2 <= d <= %d)\n",
+                        c, size, d, MaxRank1D);
             PRINT_THROW();
         }
         bool sr = (size == 3 && d == 2);

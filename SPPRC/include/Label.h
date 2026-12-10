@@ -8,7 +8,10 @@
 #include "safe_matrix.h"
 #include "safe_vector.h"
 #include <Eigen/Eigen>
+#include <array>
+#include <bit>
 #include <bitset>
+#include <cstring>
 #include <boost/array.hpp>
 #include "SrCut.h"
 
@@ -239,6 +242,13 @@ class LabelingData
     {
         return rank1KeepArc45[i * numCust + j];
     }
+
+    // Dense copies of vetRank1Cut[c].penalty / vetRank1Cut45[k].penalty for the dominance
+    // test (rank1Extra): the loop reads only the cuts with a set bit, indexed directly, without
+    // striding over the Rank1Cut structs. Entries past the active cuts are 0, so a stale bit
+    // adds nothing. Filled by updateRank1CutsData.
+    alignas(64) std::array<double, MaxActiveCuts>   rank1Penalty{};
+    alignas(64) std::array<double, MaxActiveCuts45> rank1Penalty45{};
 
     GraphNS::Graph<int> graphBucket;
 

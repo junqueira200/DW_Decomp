@@ -76,6 +76,8 @@ constexpr int       MaxActiveCuts 		= 256;
 // |S| = 4, 5): own numbering and arrays (LabelingData::vetRank1Cut45) and one counter byte
 // per cut in the label (Label::rank1Counter). The SR cuts (|S| = 3, 1/2) keep the bitset.
 constexpr int       MaxActiveCuts45 	= 64;
+// Largest denominator d of a general cut: the counter (0 .. d-1) is one byte (Label::rank1Counter).
+constexpr int       MaxRank1D 			= 255;
 constexpr int       NgSetSize 			= 4;   // 8 until 2026-12-04 (size 4: E-n101-k8 tree 247 s vs 494 s)
 constexpr int       NumBuckets 			= 10;
 constexpr int       vetPtrLabelSize 	= 10;
