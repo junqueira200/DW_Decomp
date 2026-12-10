@@ -51,6 +51,8 @@ struct Label
   public:
     std::bitset<NumMaxCust>                bitSetNg;
     std::array<FloatType, NumMaxResources> vetResources;
+    // Route enumeration only (LabelingData::trackCost): distance (real cost) of the path.
+    FloatType                              cost = 0.0;
     std::bitset<MaxActiveCuts> 			   rank1State;
     // General rank-1 cuts (LabelingData::vetRank1Cut45): counter of cut k in 0 .. d-1
     // (sum of the numerators since the last penalty / memory reset). Only the first
@@ -249,6 +251,10 @@ class LabelingData
     // adds nothing. Filled by updateRank1CutsData.
     alignas(64) std::array<double, MaxActiveCuts>   rank1Penalty{};
     alignas(64) std::array<double, MaxActiveCuts45> rank1Penalty45{};
+
+    // Route enumeration (bidirectionalAlgorithm with RouteEnumData): the extension also
+    // sums the distance of the path in Label::cost (matDist; the destination = node 0).
+    bool trackCost = false;
 
     GraphNS::Graph<int> graphBucket;
 

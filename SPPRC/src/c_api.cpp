@@ -1,7 +1,9 @@
 #include "c_api.h"
 
 #include <cmath>
+#include <algorithm>
 #include <limits>
+#include <vector>
 
 using namespace InstanceVRPTW_NS;
 using namespace LabelingAlgorithmNS;
@@ -564,4 +566,320 @@ extern "C"
 int getMaxActiveCuts45()
 {
     return MaxActiveCuts45;
+}
+
+// ---------------------------------------------------------------------------------------
+// Route enumeration (see c_api.h)
+// ---------------------------------------------------------------------------------------
+
+namespace
+{
+long long lastEnumNumLabels = 0;     // labels of the last enumerateRoutesSpprc call
+
+RoutePool *getPool(int poolId)
+{
+    if(poolId < 0 || poolId >= (int)vetRoutePool.size() || !vetRoutePool[poolId].active)
+        return nullptr;
+    return &vetRoutePool[poolId];
+}
+
+int newPool()
+{
+    for(int id = 0; id < (int)vetRoutePool.size(); ++id)
+        if(!vetRoutePool[id].active)
+        {
+            vetRoutePool[id].clear();
+            vetRoutePool[id].active = true;
+            return id;
+        }
+    vetRoutePool.emplace_back();
+    vetRoutePool.back().active = true;
+    return (int)vetRoutePool.size() - 1;
+}
+
+// Reduced costs of every route of the pool (arc reduced costs + rank-1 penalties of the
+// cuts loaded last).
+void poolReducedCosts(const RoutePool &pool, const double *reducedCosts, std::vector<double> &rc)
+{
+    vrpLabelingSubProb->labelingDataForward.updateRank1CutsData();
+    rc.resize(pool.size());
+    for(int r = 0; r < pool.size(); ++r)
+        rc[r] = vrpLabelingSubProb->routeReducedCost(reducedCosts, pool.route(r), pool.routeSize(r));
+}
+
+// Keeps the routes r with keep(r) (order preserved). Returns the new size.
+template<typename Keep>
+int compactPool(RoutePool &pool, Keep keep)
+{
+    int out = 0, pos = 0;
+    for(int r = 0; r < pool.size(); ++r)
+    {
+        if(!keep(r))
+            continue;
+        const int b = pool.start[r], e = pool.start[r + 1];
+        for(int p = b; p < e; ++p)
+            pool.custs[pos++] = pool.custs[p];
+        pool.cost[out] = pool.cost[r];
+        pool.start[out + 1] = pos;
+        ++out;
+    }
+    pool.custs.resize(pos);
+    pool.cost.resize(out);
+    pool.start.resize(out + 1);
+    return out;
+}
+} // namespace
+
+extern "C"
+int enumerateRoutesSpprc(double* 		reducedCosts,
+                         double 		gap,
+                         int 			maxRoutes,
+                         long long 		maxLabels,
+                         int* 			poolIdOut,
+                         int* 			numRoutesOut)
+{
+    if(poolIdOut)
+        *poolIdOut = -1;
+    if(numRoutesOut)
+        *numRoutesOut = 0;
+    if(maxRoutes < 1)
+        return EnumTooManyRoutes;
+
+    const int n = instanceVrptw.numClientes;
+
+    // Output of the labeling: maxRoutes routes 0 c1 .. ck 0. k is at most the number of
+    // customers whose smallest demands fit in the capacity (elementary routes), so the
+    // buffer does not need NumMaxRoute entries per route (1M routes: ~100 MB, not 400 MB).
+    static Vector<int>      vetRoutesOutput;
+    static ArrayReducedCost arrayReducedCost;
+    std::vector<int> dem;
+    for(int i = 1; i < n; ++i)
+        dem.push_back(instanceVrptw.vetClieDem[i]);
+    std::sort(dem.begin(), dem.end());
+    int maxLen = 0;
+    for(int sum = 0; maxLen < (int)dem.size() && sum + dem[maxLen] <= instanceVrptw.capVeic; ++maxLen)
+        sum += dem[maxLen];
+    const size_t sizeNeeded = (size_t)maxRoutes * std::min(NumMaxRoute, std::max(maxLen, 1) + 2);
+    if(vetRoutesOutput.size() < sizeNeeded)
+        vetRoutesOutput.resize(sizeNeeded);
+
+    RouteEnumData enumData;
+    enumData.gap       = gap;
+    enumData.maxRoutes = maxRoutes;
+    enumData.maxLabels = maxLabels;
+
+    int  sizeVetRoutesOutput = 0;
+    bool complete = false;
+    const int numSol =
+        vrpLabelingSubProb->resolveSubProbColuna(reducedCosts,
+                                                 vetRoutesOutput.data(),
+                                                 sizeVetRoutesOutput,
+                                                 arrayReducedCost,
+                                                 true,
+                                                 complete,
+                                                 maxRoutes,
+                                                 &enumData);
+
+    lastEnumNumLabels = (long long)enumData.numLabels;
+    if(PrintIterInfoG)
+        std::printf("enumeration: gap %.4f, %d routes, %lld labels%s%s\n", gap, numSol,
+                    (long long)enumData.numLabels,
+                    enumData.tooManyLabels ? " (too many labels)" : "",
+                    enumData.tooManyRoutes ? " (too many routes)" : "");
+
+    if(enumData.tooManyLabels)
+        return EnumTooManyLabels;
+    if(enumData.tooManyRoutes)
+        return EnumTooManyRoutes;
+
+    // Routes are written one after the other as 0 c1 .. ck 0.
+    const int id   = newPool();
+    RoutePool &pool = vetRoutePool[id];
+    pool.cost.reserve(numSol);
+    pool.start.reserve(numSol + 1);
+    int pos = 0;
+    while(pos < sizeVetRoutesOutput)
+    {
+        int end = pos + 1;
+        while(end < sizeVetRoutesOutput && vetRoutesOutput[end] != 0)
+            ++end;
+
+        double cost = 0.0;
+        int    prev = 0;
+        for(int p = pos + 1; p < end; ++p)
+        {
+            const int c = vetRoutesOutput[p];
+            pool.custs.push_back(c);
+            cost += instanceVrptw.matDist(prev, c);
+            prev  = c;
+        }
+        cost += instanceVrptw.matDist(prev, 0);
+        pool.cost.push_back(cost);
+        pool.start.push_back((int)pool.custs.size());
+        pos = end + 1;
+    }
+
+    if(pool.size() != numSol)
+    {
+        std::printf("Error, enumeration: %d routes parsed, %d returned\n", pool.size(), numSol);
+        PRINT_THROW();
+    }
+
+    if(poolIdOut)
+        *poolIdOut = id;
+    if(numRoutesOut)
+        *numRoutesOut = pool.size();
+    return EnumOk;
+}
+
+extern "C"
+long long getLastEnumNumLabels()
+{
+    return lastEnumNumLabels;
+}
+
+extern "C"
+void setEnumBidirectional(int on)
+{
+    EnumBidirectionalG = (on != 0);
+}
+
+extern "C"
+int getEnumPoolSize(int poolId)
+{
+    const RoutePool *pool = getPool(poolId);
+    return pool ? pool->size() : EnumInvalidPool;
+}
+
+extern "C"
+int getEnumRoutes(int poolId, int first, int num, int* routesOut, int* sizeRoutesOut,
+                  double* costOut)
+{
+    const int capacity = sizeRoutesOut ? *sizeRoutesOut : 0;
+    if(sizeRoutesOut)
+        *sizeRoutesOut = 0;
+    const RoutePool *pool = getPool(poolId);
+    if(!pool)
+        return EnumInvalidPool;
+
+    int next = 0, copied = 0;
+    for(int r = std::max(first, 0); r < pool->size() && copied < num; ++r)
+    {
+        const int k = pool->routeSize(r);
+        if(next + k + 2 > capacity)
+            break;
+        routesOut[next++] = 0;
+        for(int p = 0; p < k; ++p)
+            routesOut[next++] = pool->route(r)[p];
+        routesOut[next++] = 0;
+        if(costOut)
+            costOut[copied] = pool->cost[r];
+        ++copied;
+    }
+    if(sizeRoutesOut)
+        *sizeRoutesOut = next;
+    return copied;
+}
+
+extern "C"
+int priceEnumPool(int poolId, const double* reducedCosts, int* vetRoutesOutput,
+                  int* sizeVetRoutesOutput, double* reducedCostRoutes, double* minRcOut)
+{
+    if(sizeVetRoutesOutput)
+        *sizeVetRoutesOutput = 0;
+    if(minRcOut)
+        *minRcOut = -std::numeric_limits<double>::infinity();   // no bound
+    const RoutePool *pool = getPool(poolId);
+    if(!pool)
+        return EnumInvalidPool;
+
+    static std::vector<double> rc;
+    static std::vector<int>    order;
+    poolReducedCosts(*pool, reducedCosts, rc);
+
+    double minRc = (pool->size() > 0) ? std::numeric_limits<double>::infinity() : 0.0;
+    order.clear();
+    for(int r = 0; r < pool->size(); ++r)
+    {
+        minRc = std::min(minRc, rc[r]);
+        if(rc[r] < -TolObjSubProb)
+            order.push_back(r);
+    }
+    if(minRcOut)
+        *minRcOut = minRc;
+
+    // the most negative first, at most NumMaxSolSubProb (the solveSpprc buffers)
+    const int numOut = std::min((int)order.size(), (int)NumMaxSolSubProb);
+    std::partial_sort(order.begin(), order.begin() + numOut, order.end(),
+                      [&](int a, int b) { return rc[a] < rc[b]; });
+
+    int next = 0;
+    for(int o = 0; o < numOut; ++o)
+    {
+        const int r = order[o];
+        vetRoutesOutput[next++] = 0;
+        for(int p = 0; p < pool->routeSize(r); ++p)
+            vetRoutesOutput[next++] = pool->route(r)[p];
+        vetRoutesOutput[next++] = 0;
+        reducedCostRoutes[o] = rc[r];
+    }
+    if(sizeVetRoutesOutput)
+        *sizeVetRoutesOutput = next;
+    return numOut;
+}
+
+extern "C"
+int filterEnumPool(int poolId, const double* reducedCosts, double gap)
+{
+    RoutePool *pool = getPool(poolId);
+    if(!pool)
+        return EnumInvalidPool;
+
+    static std::vector<double> rc;
+    poolReducedCosts(*pool, reducedCosts, rc);
+    return compactPool(*pool, [&](int r) { return rc[r] <= gap + 1e-9; });
+}
+
+extern "C"
+int filterEnumPoolArcs(int poolId, const unsigned char* arcAllowed)
+{
+    RoutePool *pool = getPool(poolId);
+    if(!pool)
+        return EnumInvalidPool;
+
+    const int n = instanceVrptw.numClientes;
+    return compactPool(*pool, [&](int r)
+    {
+        const int *route = pool->route(r);
+        const int  k     = pool->routeSize(r);
+        int prev = 0;
+        for(int p = 0; p < k; ++p)
+        {
+            if(!arcAllowed[prev * n + route[p]])
+                return false;
+            prev = route[p];
+        }
+        return arcAllowed[prev * n + 0] != 0;
+    });
+}
+
+extern "C"
+int copyEnumPool(int poolId)
+{
+    if(!getPool(poolId))
+        return EnumInvalidPool;
+    const int id = newPool();                 // may reallocate vetRoutePool
+    vetRoutePool[id] = vetRoutePool[poolId];
+    vetRoutePool[id].active = true;
+    return id;
+}
+
+extern "C"
+void freeEnumPool(int poolId)
+{
+    if(RoutePool *pool = getPool(poolId))
+    {
+        pool->clear();
+        pool->active = false;
+    }
 }

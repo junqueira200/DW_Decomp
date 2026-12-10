@@ -245,11 +245,12 @@ int VrpTW_DecompLabelingNS::VrpLabelingSubProb::mergeBidirectional(
     const Eigen::VectorX<FloatType> &vetRedCostForward,
     int                             *vetRoutesOut,
     int                             &sizeVetRoutesOut,
-    ArrayReducedCost                &vetRedCost)
+    ArrayReducedCost                &vetRedCost,
+    int                              maxRoutes)
 {
     const int    n   = instVrpTw->numClientes;     // nodes 0..n-1, dest = n
     const int    Q   = instVrpTw->capVeic;
-    const int    K   = NumMaxSolSubProb;
+    const int    K   = maxRoutes;
     const double inf = std::numeric_limits<double>::infinity();
 
     LabelingData &lF = labelingDataForward;
@@ -469,7 +470,7 @@ int VrpTW_DecompLabelingNS::VrpLabelingSubProb::mergeBidirectional(
     int num  = 0;
     for(const Candidate &c : cands)
     {
-        if(next + (int)c.route.size() > NumMaxSolSubProb * NumMaxRoute)
+        if(num >= K || next + (int)c.route.size() > K * NumMaxRoute)
             break;
         for(int node : c.route)
             vetRoutesOut[next++] = node;
@@ -482,6 +483,346 @@ int VrpTW_DecompLabelingNS::VrpLabelingSubProb::mergeBidirectional(
         std::printf("merge: %d forward routes, %d routes returned, best rc %.6f\n",
                     numSolForward, num, num > 0 ? cands[0].rc : 0.0);
 
+    return num;
+}
+
+// Completion bounds of the route enumeration (see the header). Two full ng labelings (the
+// arc fixing runs: pruned at the gap, ng dominance), then for every customer and remaining
+// load the best way to finish (forward labels) or to start (backward labels) the route.
+// Valid lower bounds on the reduced cost of the rest of an elementary route:
+//  - ng-paths contain every elementary path; the rank-1 penalties of a join are >= 0;
+//  - a label dropped by ng dominance has a dominating one with <= reduced cost and load;
+//  - a label pruned by these runs (rc + matDp >= gap) only completes routes above the gap,
+//    which the enumeration does not need.
+void VrpTW_DecompLabelingNS::VrpLabelingSubProb::buildEnumBounds(FloatType gap, int capacityGcdF,
+                                                                 int capacityGcdB)
+{
+    const int    n   = instVrpTw->numClientes;     // nodes 0..n-1, dest = n
+    const int    Q   = instVrpTw->capVeic;
+    const double inf = std::numeric_limits<double>::infinity();
+    LabelingData &lF = labelingDataForward;
+    LabelingData &lB = labelingDataBackward;
+
+    static ArcFixingData fixingF, fixingB;
+    for(ArcFixingData *f : {&fixingF, &fixingB})
+    {
+        f->gap = gap;
+        f->matArcMin.setConstant(n + 1, n + 1, InfFloatType);   // filled, not used
+        f->minRouteRc = InfFloatType;
+    }
+    static Eigen::VectorX<FloatType> vetRedCostScratch(1);
+    static std::vector<int>          vetRoutesScratch(NumMaxRoute);
+    int       sizeScratch = 0, numSol = 0;
+    FloatType maxDist;
+
+    // best(v, r) = best reduced cost of a label at v with load <= r (prefix minimum)
+    auto collectBest = [&](LabelingData &lData, EigenMatrixRowD &best)
+    {
+        best.setConstant(n, Q + 1, inf);
+        const int numI = lData.vetNumSteps(0);
+        const int numJ = lData.vetNumSteps(1);
+        for(int v = 1; v < n; ++v)
+        {
+            for(int i = 0; i < numI; ++i)
+                for(int j = 0; j < numJ; ++j)
+                    for(const Bucket *bucket : {&lData.vetMatBucketForward[v].mat(i, j),
+                                                &lData.vetMatBucketForwardClosed[v].mat(i, j)})
+                        for(int t = 0; t < bucket->sizeVetPtrLabel; ++t)
+                        {
+                            const Label *label = bucket->vetPtrLabel[t];
+                            if(!label || !label->active)
+                                continue;
+                            const int load = (int)std::lround(label->vetResources[1]);
+                            if(load <= Q)
+                                best(v, load) = std::min(best(v, load), label->vetResources[0]);
+                        }
+            for(int r = 1; r <= Q; ++r)
+                best(v, r) = std::min(best(v, r), best(v, r - 1));
+        }
+        best.row(0).setZero();                 // the start label (empty path at the depot)
+    };
+
+    static EigenMatrixRowD bestF, bestB;
+    bidirectionalAlgorithm(2, n + 1, vetMatResCostForward, vetMatResCostBackward,
+                           vetVetResBound, n, ngSet, lF, numSol, MaxInt, true, maxDist,
+                           vetRedCostScratch, true, AlgForward, true, &matDpColuna, 1.0,
+                           vetRoutesScratch.data(), sizeScratch, Q, capacityGcdF,
+                           nullptr, &fixingF);
+    collectBest(lF, bestF);
+
+    sizeScratch = 0;
+    bidirectionalAlgorithm(2, n + 1, vetMatResCostTransposed, vetMatResCostTransposed,
+                           vetVetResBound, n, ngSet, lB, numSol, MaxInt, true, maxDist,
+                           vetRedCostScratch, true, AlgForward, true, &matDpBackward, 1.0,
+                           vetRoutesScratch.data(), sizeScratch, Q, capacityGcdB,
+                           nullptr, &fixingB);
+    collectBest(lB, bestB);
+
+    // matDp at remaining load R (units of its capacity divisor, rounded up: still valid)
+    auto dpAt = [&](const EigenMatrixRowD &dp, int gcd, int u, int R)
+    {
+        const int k = (R + gcd - 1) / gcd;
+        return (dp.rows() > u && k < dp.cols()) ? dp(u, k) : -inf;
+    };
+
+    // Forward labels at u: back to the depot, or through (u, v) and a backward label at v.
+    matEnumBoundF.setConstant(n + 1, Q + 1, inf);
+    matEnumBoundF.row(n).setZero();
+    for(int u = 1; u < n; ++u)
+        for(int R = 0; R <= Q; ++R)
+        {
+            double b = vetMatResCostForward(u, n, 0);
+            for(int v = 1; v < n; ++v)
+            {
+                if(v == u)
+                    continue;
+                const double c = vetMatResCostForward(u, v, 0);
+                if(c != InfFloatType && bestB(v, R) < inf)
+                    b = std::min(b, c + bestB(v, R));
+            }
+            matEnumBoundF(u, R) = std::max(b, dpAt(matDpColuna, capacityGcdF, u, R));
+        }
+
+    // Backward labels at v: from the depot through (0, v), or a forward label at u and (u, v).
+    matEnumBoundB.setConstant(n + 1, Q + 1, inf);
+    matEnumBoundB.row(n).setZero();
+    for(int v = 1; v < n; ++v)
+        for(int R = 0; R <= Q; ++R)
+        {
+            double b = inf;
+            for(int u = 0; u < n; ++u)
+            {
+                if(u == v)
+                    continue;
+                const double c = vetMatResCostForward(u, v, 0);
+                if(c != InfFloatType && bestF(u, R) < inf)
+                    b = std::min(b, c + bestF(u, R));
+            }
+            matEnumBoundB(v, R) = std::max(b, dpAt(matDpBackward, capacityGcdB, v, R));
+        }
+}
+
+// Merge of the bidirectional enumeration. Same join rule and completeness argument as
+// mergeBidirectional (forward labels with load <= splitLoad, closed, joined with every
+// backward label through an arc (u, v)), with the enumeration rules: the visited sets must
+// be disjoint (elementary routes), every join with rc <= gap is a route, and of the routes
+// with the same set of customers only the cheapest (distance) is kept. The enumeration
+// dominance (same last customer and visited set, lower distance) on both sides keeps this
+// complete: the dominating label gives the same set of customers at a lower cost.
+// Distances: Label::cost of both sides (the backward one is the distance of the route
+// suffix: the distances are symmetric).
+int VrpTW_DecompLabelingNS::VrpLabelingSubProb::mergeEnumeration(
+    FloatType                        splitLoad,
+    int                              numSolForward,
+    const Eigen::VectorX<FloatType> &vetRedCostForward,
+    int                             *vetRoutesOut,
+    int                             &sizeVetRoutesOut,
+    ArrayReducedCost                &vetRedCost,
+    RouteEnumData                   &enumData)
+{
+    const int    n     = instVrpTw->numClientes;     // nodes 0..n-1, dest = n
+    const int    Q     = instVrpTw->capVeic;
+    const double inf   = std::numeric_limits<double>::infinity();
+    const double limit = enumData.gap + FloatEp;
+
+    LabelingData &lF = labelingDataForward;
+    LabelingData &lB = labelingDataBackward;
+    const int numI  = lF.vetNumSteps(0);
+    const int numJ  = lF.vetNumSteps(1);
+    const int nCuts = lF.sizeVetRank1Cut;
+
+    // 1. Backward labels per customer v (open: above the split; closed: extended), sorted
+    //    by reduced cost, and bestB(v, r) = best reduced cost at v with load <= r.
+    struct BackLabel
+    {
+        double       rc;
+        int          load;
+        const Label *label;
+    };
+    static std::vector<std::vector<BackLabel>> vetBack;
+    static EigenMatrixRowD                     bestB;
+    vetBack.resize(n);
+    bestB.resize(n, Q + 1);
+    bestB.setConstant(inf);
+    for(int v = 1; v < n; ++v)
+    {
+        std::vector<BackLabel> &list = vetBack[v];
+        list.clear();
+        for(int i = 0; i < numI; ++i)
+            for(int j = 0; j < numJ; ++j)
+                for(const Bucket *bucket : {&lB.vetMatBucketForward[v].mat(i, j),
+                                            &lB.vetMatBucketForwardClosed[v].mat(i, j)})
+                    for(int t = 0; t < bucket->sizeVetPtrLabel; ++t)
+                    {
+                        const Label *label = bucket->vetPtrLabel[t];
+                        if(!label || !label->active)
+                            continue;
+                        const int load = (int)std::lround(label->vetResources[1]);
+                        if(load > Q)
+                            continue;
+                        list.push_back({label->vetResources[0], load, label});
+                        bestB(v, load) = std::min(bestB(v, load), label->vetResources[0]);
+                    }
+        std::sort(list.begin(), list.end(),
+                  [](const BackLabel &a, const BackLabel &b) { return a.rc < b.rc; });
+        for(int r = 1; r <= Q; ++r)
+            bestB(v, r) = std::min(bestB(v, r), bestB(v, r - 1));
+    }
+
+    // 2. One route per set of customers: the cheapest.
+    struct Join
+    {
+        double       cost;
+        double       rc;
+        const Label *F;          // nullptr: route fwdRoutes[fwd] of the forward run
+        const Label *B;
+        int          fwd;
+    };
+    std::unordered_map<std::bitset<NumMaxCust>, Join> best;
+    best.reserve(std::min(enumData.maxRoutes, 1 << 20));
+
+    auto insert = [&](const std::bitset<NumMaxCust> &set, const Join &join) -> bool
+    {
+        auto [it, inserted] = best.try_emplace(set, join);
+        if(!inserted)
+        {
+            if(join.cost < it->second.cost - FloatEp)
+                it->second = join;
+            return true;
+        }
+        if((int)best.size() > enumData.maxRoutes)
+        {
+            enumData.tooManyRoutes = true;
+            return false;
+        }
+        return true;
+    };
+
+    // The forward run's own routes (load <= splitLoad all the way).
+    std::vector<std::vector<int>> fwdRoutes;
+    {
+        int pos = 0;
+        for(int k = 0; k < numSolForward && pos < sizeVetRoutesOut; ++k)
+        {
+            int end = pos + 1;
+            while(end < sizeVetRoutesOut && vetRoutesOut[end] != 0)
+                ++end;
+            fwdRoutes.emplace_back(vetRoutesOut + pos, vetRoutesOut + end + 1);
+            std::bitset<NumMaxCust> set;
+            double cost = 0.0;
+            const std::vector<int> &r = fwdRoutes.back();
+            for(size_t p = 1; p < r.size(); ++p)
+            {
+                cost += lF.matDist(r[p - 1], r[p]);
+                if(r[p] != 0)
+                    set.set(r[p]);
+            }
+            if(!insert(set, {cost, (double)vetRedCostForward[k], nullptr, nullptr,
+                             (int)fwdRoutes.size() - 1}))
+                return 0;
+            pos = end + 1;
+        }
+    }
+
+    // 3. Joins
+    for(int u = 0; u < n; ++u)
+        for(int i = 0; i < numI; ++i)
+            for(int j = 0; j < numJ; ++j)
+            {
+                const Bucket &bucket = lF.vetMatBucketForwardClosed[u].mat(i, j);
+                for(int t = 0; t < bucket.sizeVetPtrLabel; ++t)
+                {
+                    const Label *F = bucket.vetPtrLabel[t];
+                    if(!F || !F->active || F->vetResources[1] > splitLoad)
+                        continue;
+                    const int R = Q - (int)std::lround(F->vetResources[1]);
+                    if(R < 0)
+                        continue;
+                    const double rcF = F->vetResources[0];
+
+                    for(int v = 1; v < n; ++v)
+                    {
+                        if(v == u || F->bitSetNg[v])
+                            continue;
+                        const double c = vetMatResCostForward(u, v, 0);
+                        if(c == InfFloatType)
+                            continue;
+                        const double base = rcF + c;
+                        if(base + bestB(v, R) > limit)
+                            continue;
+
+                        for(const BackLabel &b : vetBack[v])
+                        {
+                            if(base + b.rc > limit)
+                                break;                    // sorted by reduced cost
+                            if(b.load > R)
+                                continue;
+
+                            auto common = F->bitSetNg & b.label->bitSetNg;
+                            common.reset(0);
+                            common.reset(n);
+                            if(common.any())
+                                continue;
+
+                            // rank-1 join penalties, as in mergeBidirectional
+                            double rc = base + b.rc;
+                            if(nCuts > 0)
+                            {
+                                const auto both = F->rank1State & b.label->rank1State &
+                                                  lF.keepArc(u, v);
+                                if(both.any())
+                                    for(int cut = 0; cut < nCuts; ++cut)
+                                        if(both[cut])
+                                            rc += lF.rank1Penalty[cut];
+                            }
+                            rc += rank1JoinPenalty45(*F, *b.label, u, v, lF);
+                            if(rc > limit)
+                                continue;
+
+                            auto set = F->bitSetNg | b.label->bitSetNg;
+                            set.reset(0);
+                            set.reset(n);
+                            const double cost = F->cost + lF.matDist(u, v) + b.label->cost;
+                            if(!insert(set, {cost, rc, F, b.label, -1}))
+                                return 0;
+                        }
+                    }
+                }
+            }
+
+    // 4. Output: 0 c1 .. ck 0 per route
+    const int64_t maxSize = (int64_t)enumData.maxRoutes * std::min(NumMaxRoute, n + 2);
+    if((int)vetRedCost.size() < (int)best.size())
+        vetRedCost.resize(best.size());
+    std::vector<int> route;
+    int64_t next = 0;
+    int     num  = 0;
+    for(const auto &[set, join] : best)
+    {
+        route.clear();
+        if(join.F)
+        {
+            for(const Label *l = join.F; l; l = l->ptrLabel)   // u ... 0
+                route.push_back(l->cust);
+            std::reverse(route.begin(), route.end());          // 0 ... u
+            for(const Label *l = join.B; l; l = l->ptrLabel)   // v ... 0
+                route.push_back(l->cust);
+        }
+        else
+            route = fwdRoutes[join.fwd];
+
+        if(next + (int64_t)route.size() > maxSize)
+        {
+            std::printf("Error, enumeration merge output: %lld entries > %lld\n",
+                        (long long)(next + route.size()), (long long)maxSize);
+            PRINT_THROW();
+        }
+        for(int node : route)
+            vetRoutesOut[next++] = node;
+        vetRedCost[num++] = join.rc;
+    }
+    sizeVetRoutesOut = (int)next;
+    enumData.numRoutes = num;
     return num;
 }
 
@@ -503,6 +844,9 @@ int VrpTW_DecompLabelingNS::VrpLabelingSubProb::resolveSubProb(
     const VectorI                &vetVar1,
     bool                          exact)
 {
+    if((int)vetRedCost.size() < NumMaxSolSubProb)
+        vetRedCost.resize(NumMaxSolSubProb);
+
     static Eigen::VectorXd vetDist(instVrpTw->numClientes + 1);
     Eigen::VectorXd       *ptrVetDist = nullptr; //&vetDist;
     vetDist.setConstant(-MaxFloatType);
@@ -879,10 +1223,22 @@ int VrpTW_DecompLabelingNS::VrpLabelingSubProb::
                          int              &sizeVetRoutesOut,
                          ArrayReducedCost &vetRedCost,
                          bool			   exact,
-                         bool             &complete)
+                         bool             &complete,
+                         int               maxRoutes,
+                         RouteEnumData    *enumData)
 {
     // A heuristic result is never complete; the exact call sets it below.
     complete = !exact;
+
+    if(enumData && !exact)
+    {
+        std::printf("Error, route enumeration needs exact = true\n");
+        PRINT_THROW();
+    }
+    if(maxRoutes < 1)
+        maxRoutes = 1;
+    if((int)vetRedCost.size() < maxRoutes)
+        vetRedCost.resize(maxRoutes);
 
     // Adaptive reduced-cost buckets: every RcBucketEvery calls, the range follows the label
     // reduced costs seen since the last update (forward and backward data separately).
@@ -894,6 +1250,8 @@ int VrpTW_DecompLabelingNS::VrpLabelingSubProb::
     }
 
     static Eigen::VectorX<FloatType> vetRedCostFT(NumMaxSolSubProb);
+    if(vetRedCostFT.size() < maxRoutes)
+        vetRedCostFT.resize(maxRoutes);
     EigenMatrixRowD       *ptrMatDp = &matDpColuna;
 
     loadReducedCostsColuna(vetReducedCostInput);
@@ -934,6 +1292,140 @@ int VrpTW_DecompLabelingNS::VrpLabelingSubProb::
 
     int numSol;
     FloatType maxDist;
+
+    // Route enumeration on elementary paths (ng-sets with every customer), pruned at the
+    // gap. Bidirectional (EnumBidirectionalG): forward and backward runs up to Q/2, then
+    // mergeEnumeration; otherwise one forward run up to Q.
+    if(enumData)
+    {
+        const FloatType enumSplit = EnumBidirectionalG
+            ? (FloatType)(BidirSplitFraction * instVrpTw->capVeic) : (FloatType)InfFloatType;
+
+        if(!ngSetElementaryBuilt)
+        {
+            ngSetElementary = ngSet;
+            for(auto &ng : ngSetElementary.vetNgSet)
+                ng.set();
+            ngSetElementaryBuilt = true;
+        }
+
+        // Backward data (cuts, transposed graph, its matDp) and the ng completion bounds.
+        {
+            LabelingData &lF = labelingDataForward;
+            LabelingData &lB = labelingDataBackward;
+            for(int c = 0; c < lF.sizeVetRank1Cut; ++c)
+                lB.vetRank1Cut[c] = lF.vetRank1Cut[c];
+            lB.sizeVetRank1Cut = lF.sizeVetRank1Cut;
+            for(int c = 0; c < lF.sizeVetRank1Cut45; ++c)
+                lB.vetRank1Cut45[c] = lF.vetRank1Cut45[c];
+            lB.sizeVetRank1Cut45 = lF.sizeVetRank1Cut45;
+            lB.updateRank1CutsData();
+        }
+        updateVetMatResCostBackward();
+        int capacityGcdBackward = 1;
+        getDistLowerBound(vetMatResCostTransposed, instVrpTw->numClientes, vetVetResBound,
+                          matDpBackward, capacityGcdBackward);
+        buildEnumBounds(enumData->gap, capacityGcd, capacityGcdBackward);
+
+        bidirectionalAlgorithm(2,
+                               (instVrpTw->numClientes + 1),
+                               vetMatResCostForward,
+                               vetMatResCostBackward,
+                               vetVetResBound,
+                               instVrpTw->numClientes,
+                               ngSetElementary,
+                               labelingDataForward,
+                               numSol,
+                               MaxInt,
+                               true,
+                               maxDist,
+                               vetRedCostFT,
+                               true,
+                               AlgForward,
+                               true,
+                               &matEnumBoundF,
+                               1.0,
+                               vetRoutesOut,
+                               sizeVetRoutesOut,
+                               instVrpTw->capVeic,
+                               1,
+                               &complete,
+                               nullptr,
+                               true,
+                               true,
+                               enumSplit,
+                               maxRoutes,
+                               enumData);
+
+        if(EnumBidirectionalG && !enumData->tooManyLabels && !enumData->tooManyRoutes)
+        {
+            LabelingData &lB = labelingDataBackward;
+
+            // Backward run: same gap, the rest of the label budget, no complete routes.
+            RouteEnumData enumBackward;
+            enumBackward.gap        = enumData->gap;
+            enumBackward.maxRoutes  = maxRoutes;
+            enumBackward.maxLabels  = std::max<int64_t>(0, enumData->maxLabels - enumData->numLabels);
+            enumBackward.keepRoutes = false;
+
+            static Eigen::VectorX<FloatType> vetRedCostScratch(1);
+            static std::vector<int>          vetRoutesScratch(NumMaxRoute);
+            int       numSolBackward = 0, sizeScratch = 0;
+            bool      completeBackward = false;
+            FloatType maxDistBackward;
+            bidirectionalAlgorithm(2,
+                                   (instVrpTw->numClientes + 1),
+                                   vetMatResCostTransposed,
+                                   vetMatResCostTransposed,
+                                   vetVetResBound,
+                                   instVrpTw->numClientes,
+                                   ngSetElementary,
+                                   lB,
+                                   numSolBackward,
+                                   MaxInt,
+                                   true,
+                                   maxDistBackward,
+                                   vetRedCostScratch,
+                                   true,
+                                   AlgForward,
+                                   true,
+                                   &matEnumBoundB,
+                                   1.0,
+                                   vetRoutesScratch.data(),
+                                   sizeScratch,
+                                   instVrpTw->capVeic,
+                                   1,
+                                   &completeBackward,
+                                   nullptr,
+                                   true,
+                                   false,                 // keep the forward labels
+                                   enumSplit,
+                                   1,
+                                   &enumBackward);
+
+            enumData->numLabels += enumBackward.numLabels;
+            if(enumBackward.tooManyLabels || enumData->numLabels > enumData->maxLabels)
+                enumData->tooManyLabels = true;
+            else
+                numSol = mergeEnumeration(enumSplit, numSol, vetRedCostFT, vetRoutesOut,
+                                          sizeVetRoutesOut, vetRedCost, *enumData);
+            if(enumData->tooManyLabels || enumData->tooManyRoutes)
+            {
+                numSol = 0;
+                sizeVetRoutesOut = 0;
+            }
+        }
+        else
+        {
+            for(int k = 0; k < numSol; ++k)
+                vetRedCost[k] = vetRedCostFT[k];
+        }
+        complete = complete && !enumData->tooManyLabels && !enumData->tooManyRoutes;
+
+        fflush(stdout);
+        std::cout.flush();
+        return numSol;
+    }
 
     if(!exact)
     {
@@ -1035,7 +1527,10 @@ int VrpTW_DecompLabelingNS::VrpLabelingSubProb::
                                    capacityGcd,
                                    nullptr,
                                    nullptr,
-                                   stage.useNg);
+                                   stage.useNg,
+                                   true,
+                                   (FloatType)InfFloatType,
+                                   maxRoutes);
 
             if(reducedCostNeg)
             {
@@ -1091,7 +1586,8 @@ int VrpTW_DecompLabelingNS::VrpLabelingSubProb::
                            // Bidirectional: stops extending at the split load (labels
                            // above it are kept, not extended); the merge below completes
                            // the routes. Otherwise (or in the check mode): full Q.
-                           forwardStopLoad);
+                           forwardStopLoad,
+                           maxRoutes);
 
     if(BidirExactBackwardRun)
     {
@@ -1152,7 +1648,8 @@ int VrpTW_DecompLabelingNS::VrpLabelingSubProb::
         if(bidirMerge)
         {
             numSol   = mergeBidirectional(splitLoad, numSol, vetRedCostFT,
-                                          vetRoutesOut, sizeVetRoutesOut, vetRedCost);
+                                          vetRoutesOut, sizeVetRoutesOut, vetRedCost,
+                                          maxRoutes);
             complete = complete && completeBackward;
         }
 
@@ -1222,6 +1719,57 @@ int VrpTW_DecompLabelingNS::VrpLabelingSubProb::
 
 }
 
+
+double VrpTW_DecompLabelingNS::VrpLabelingSubProb::routeReducedCost(const double *reducedCosts,
+                                                                     const int    *custs,
+                                                                     int           k)
+{
+    const int     n  = instVrpTw->numClientes;
+    LabelingData &lF = labelingDataForward;
+    const int     n45 = lF.sizeVetRank1Cut45;
+
+    std::bitset<MaxActiveCuts>           state;      // SR cuts: counter 0 / 1
+    std::array<uint8_t, MaxActiveCuts45> counter{};  // general cuts: 0 .. d-1
+    double value = 0.0;
+    int    prev  = 0;
+    for(int p = 0; p < k; ++p)
+    {
+        const int t = custs[p];
+        value += reducedCosts[prev * n + t];
+
+        if(lF.sizeVetRank1Cut > 0)
+        {
+            state &= lF.keepArc(prev, t);
+            for(int s = 0; s < lF.sizeRank1CutsOfCust[t]; ++s)
+            {
+                const int c = lF.rank1CutsOfCust[t][s];
+                if(state[c])
+                    value += lF.rank1Penalty[c];
+                state.flip(c);
+            }
+        }
+        if(n45 > 0)
+        {
+            const auto &keep = lF.keepArc45(prev, t);
+            for(int c = 0; c < n45; ++c)
+                if(!keep[c])
+                    counter[c] = 0;
+            for(int s = 0; s < lF.sizeRank1CutsOfCust45[t]; ++s)
+            {
+                const int c   = lF.rank1CutsOfCust45[t][s];
+                int       cnt = counter[c] + lF.rank1MultOfCust45[t][s];
+                if(cnt >= lF.vetRank1Cut45[c].d)
+                {
+                    value += lF.vetRank1Cut45[c].penalty;
+                    cnt   -= lF.vetRank1Cut45[c].d;
+                }
+                counter[c] = uint8_t(cnt);
+            }
+        }
+        prev = t;
+    }
+    return value + reducedCosts[prev * n + 0];
+}
 
 void VrpTW_DecompLabelingNS::VrpLabelingSubProb::setTypeLabelToForward()
 {

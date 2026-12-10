@@ -28,6 +28,8 @@ const lastFixZLP     = Ref(-Inf)            # LP value of the last fixing (curre
 struct ArcFixRecord <: ClB.AbstractRecord
     removed::BitVector                      # copy, never the live vector
     lastFixZLP::Float64
+    pool::PoolSnapshot                      # route enumeration pool of the node (Enumeration.jl)
+    lastEnumFailGap::Float64
 end
 
 struct ArcFixKey <: ClA.AbstractStorageUnitKey end
@@ -37,12 +39,14 @@ ClB.record_type(::Type{ArcFixUnit}) = ArcFixRecord
 ClB.storage_unit_type(::Type{ArcFixRecord}) = ArcFixUnit
 
 ClB.record(::Type{ArcFixRecord}, id::Int, form::Coluna.MathProg.Formulation, ::ArcFixUnit) =
-    ArcFixRecord(copy(removedArcs), lastFixZLP[])
+    ArcFixRecord(copy(removedArcs), lastFixZLP[], poolSnapshot(), lastEnumFailGap[])
 
 function ClB.restore_from_record!(form::Coluna.MathProg.Formulation, ::ArcFixUnit,
                                   record::ArcFixRecord)
     copyto!(removedArcs, record.removed)
     lastFixZLP[] = record.lastFixZLP
+    restorePool!(record.pool)               # Enumeration.jl
+    lastEnumFailGap[] = record.lastEnumFailGap
     return
 end
 
@@ -65,16 +69,23 @@ const nNodeFixSkipped = Ref(0)   # calls skipped (LP value did not rise enough)
 # Called from CutCleanup.run! with the node's conquer output.
 function nodeArcFixing!(conquer_output)
     ArcFixing || return
-    UB  = ubArcFixing[]
+    UB  = ubEff()                 # UB - 1 with integer costs (model.jl)
     zLP = Coluna.ColunaBase.getvalue(ClA.get_lp_primal_bound(conquer_output))
     # Not finite, or the node will be pruned (zLP >= UB): a negative gap would remove
     # every arc, so do nothing.
     (isfinite(UB) && isfinite(zLP) && zLP < UB) || return
+    # Subtree with an enumeration pool: the pricing uses the pool, so no arc fixing run;
+    # the pool is filtered with the node's gap (Enumeration.jl).
+    if activePool[] >= 0
+        nodePoolFilter!(zLP)
+        return
+    end
     if rootDone[] && zLP < lastFixZLP[] + NodeFixMinRise
         nNodeFixSkipped[] += 1
         return
     end
     newly = fixArcs(zLP, inst)
+    nodeEnumeration!(zLP, lastFixGap[])    # Enumeration.jl: same gap and duals
     lastFixZLP[] = zLP
     nNodeFixCalls[]   += 1
     nNodeFixRemoved[] += newly

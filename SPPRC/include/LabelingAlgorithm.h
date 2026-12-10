@@ -15,6 +15,7 @@
 #include "LabelingConstants.h"
 #include <Eigen/Eigen>
 #include <bitset>
+#include <unordered_map>
 #include "psimd.h"
 #include <boost/array.hpp>
 #include <boost/container/set.hpp>
@@ -100,6 +101,69 @@ struct ArcFixingData
     FloatType       minRouteRc = InfFloatType;  // min reduced cost of a complete route (< gap)
 };
 
+// Route enumeration (bidirectionalAlgorithm with enumData != nullptr). A forward run on
+// elementary paths (the caller passes ng-sets with every customer) that keeps every route
+// with reduced cost <= gap:
+//  - labels with rc + completion bound > gap are pruned (instead of >= 0);
+//  - dominance only between labels with the same last customer and the same set of
+//    visited customers: the one with the lower distance (Label::cost) is kept. A route of
+//    the other label has a cheaper twin that covers the same customers, so it is never
+//    needed in a set-partitioning solution (Baldacci et al. 2008). Also at the
+//    destination: one route per set of customers;
+//  - stops when more than maxLabels labels (customers) or maxRoutes routes are kept.
+// The reduced costs must come from converged duals: gap = UB - zLP (see c_api.h).
+// Bidirectional enumeration (EnumBidirectionalG, VrpLabelingSubProb::mergeEnumeration): a
+// forward and a backward run of this kind up to Q/2, then the halves are joined.
+inline bool EnumBidirectionalG = true;
+struct RouteEnumData
+{
+    FloatType gap       = 0.0;
+    int       maxRoutes = 0;
+    int64_t   maxLabels = 0;
+    // false: complete routes at the destination are dropped (backward run of the
+    // bidirectional enumeration: the forward run finds those routes)
+    bool      keepRoutes = true;
+
+    // Filled by the run
+    int64_t   numLabels     = 0;       // labels kept at customers
+    int       numRoutes     = 0;       // distinct routes at the destination
+    bool      tooManyLabels = false;
+    bool      tooManyRoutes = false;
+
+    struct Key
+    {
+        std::bitset<NumMaxCust> visited;
+        int                     cust;
+        bool operator==(const Key &o) const { return cust == o.cust && visited == o.visited; }
+    };
+    struct KeyHash
+    {
+        size_t operator()(const Key &k) const
+        {
+            return std::hash<std::bitset<NumMaxCust>>()(k.visited) ^
+                   (size_t(k.cust) * 0x9E3779B97F4A7C15ULL);
+        }
+    };
+    // Cheapest label seen for (cust, visited). label/index identify it while it is alive
+    // (the label pool reuses memory; index is unique within a run).
+    struct Entry
+    {
+        FloatType cost;
+        Label    *label;
+        int64_t   index;
+    };
+    std::unordered_map<Key, Entry, KeyHash> best;
+
+    void reset()
+    {
+        numLabels = 0;
+        numRoutes = 0;
+        tooManyLabels = false;
+        tooManyRoutes = false;
+        best.clear();
+    }
+};
+
 typedef Vector<std::unique_ptr<LabelingAlgorithmNS::SortRoute>>       VetSortRoute;
 typedef boost::unordered_multiset<LabelingAlgorithmNS::HashSortRoute> MultsetSortRoute;
 
@@ -130,7 +194,9 @@ bool bidirectionalAlgorithm(int                        	numRes,
                             ArcFixingData              *fixing      	= nullptr,
                             bool                        heurUseNg   	= true,
                             bool					    resetLabelPool 	= true,
-                            FloatType                   maxExtendLoad   = InfFloatType);
+                            FloatType                   maxExtendLoad   = InfFloatType,
+                            int                         maxSol          = NumMaxSolSubProb,
+                            RouteEnumData              *enumData        = nullptr);
 
 inline __attribute__((always_inline)) bool checkDominanceSubSet(const Label &l0, const Label &l1)
 {

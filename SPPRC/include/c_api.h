@@ -6,6 +6,31 @@
 InstanceVRPTW_NS::InstanceVRPTW instanceVrptw;
 inline VrpTW_DecompLabelingNS::VrpLabelingSubProb* vrpLabelingSubProb = nullptr;
 
+// Pool of enumerated routes (enumerateRoutesSpprc). Route r visits the customers
+// custs[start[r] .. start[r+1]-1] (the depot is not stored) and has distance cost[r].
+// Stored flat: a pool may hold millions of routes.
+class RoutePool
+{
+  public:
+    std::vector<int>    custs;
+    std::vector<int>    start{0};
+    std::vector<double> cost;
+    bool                active = false;
+
+    int  size() const { return (int)cost.size(); }
+    const int *route(int r) const { return custs.data() + start[r]; }
+    int  routeSize(int r) const { return start[r + 1] - start[r]; }
+    void clear()
+    {
+        std::vector<int>().swap(custs);
+        start.assign(1, 0);
+        std::vector<double>().swap(cost);
+    }
+};
+
+// Pools by id (index); a freed slot (active = false) is reused.
+inline std::vector<RoutePool> vetRoutePool;
+
 extern "C"
 {
 
@@ -83,6 +108,98 @@ extern "C"
                         const int* memStart, const int* memData, int arcMemory);
     int getMaxActiveCuts45();
     int getMaxActiveCuts();
+
+    // ---------------------------------------------------------------------------------
+    // Route enumeration (Baldacci et al. 2008; Contardo & Martinelli 2014; Pecin et al.
+    // 2017).
+    //
+    // At a node whose column generation has CONVERGED (no dual smoothing in the duals),
+    // every elementary route with reduced cost <= gap is stored in a pool, with
+    // gap = UB - zLP (- (K-1) * min(0, r*)) as in fixArcsSpprc. Routes with a larger
+    // reduced cost cannot be in a solution better than UB. When the pool is small, the
+    // pricing of the node's subtree scans the pool instead of labeling (priceEnumPool),
+    // and the master can be solved as a set-partitioning MIP over the pool.
+    //
+    // A pool belongs to a node: a child copies its parent's pool (copyEnumPool) and
+    // filters it with its own duals and gap (filterEnumPool) and its removed arcs
+    // (filterEnumPoolArcs). Pools are referenced by an id >= 0; free them with
+    // freeEnumPool when the node is done.
+    //
+    // As in solveSpprc / fixArcsSpprc: reducedCosts is n*n (Inf = removed arc), the
+    // rank-1 cuts are the ones loaded by the last setRank1Cuts* call (their duals enter
+    // the reduced costs, also in priceEnumPool and filterEnumPool), and the routes are
+    // written as 0 i j ... 0 (the vetRoutesOutput format).
+    // ---------------------------------------------------------------------------------
+    enum EnumStatus
+    {
+        EnumOk             =    0,
+        EnumTooManyRoutes  =   -1,   // more than maxRoutes routes: nothing stored
+        EnumTooManyLabels  =   -2,   // more than maxLabels labels kept: nothing stored
+        EnumInvalidPool    =   -3,   // unknown or freed pool id
+        EnumNotImplemented = -100
+    };
+
+    // Enumerates the elementary routes with reduced cost <= gap into a new pool: the exact
+    // labeling (resolveSubProbColuna) in enumeration mode, forward, pruned at the gap.
+    // Only the cheapest route of each set of customers is kept (the others are never
+    // needed in a set-partitioning solution). maxLabels limits the labels created at the
+    // customers, maxRoutes the routes kept.
+    // Returns EnumOk with *poolIdOut = id of the new pool and *numRoutesOut = its size;
+    // EnumTooManyRoutes / EnumTooManyLabels if a limit is exceeded (no pool created,
+    // *poolIdOut = -1): enumeration is not worth it at this gap yet.
+    int enumerateRoutesSpprc(double* 	   reducedCosts,
+                             double        gap,
+                             int           maxRoutes,
+                             long long     maxLabels,
+                             int*          poolIdOut,
+                             int*          numRoutesOut);
+
+    // 1 (default): bidirectional enumeration (forward and backward runs up to Q/2, then a
+    // merge); 0: one forward run up to Q. Same routes, different cost.
+    void setEnumBidirectional(int on);
+    // Labels created by the last enumerateRoutesSpprc call (both runs), also when it failed.
+    long long getLastEnumNumLabels();
+
+    // Number of routes in the pool, or EnumInvalidPool.
+    int getEnumPoolSize(int poolId);
+
+    // Copies routes first .. first+num-1 of the pool (fewer at the end of the pool):
+    // routesOut in the vetRoutesOutput format, at most *sizeRoutesOut entries (the number
+    // of entries written is returned in it); costOut[k] = cost (distance) of route
+    // first+k. Returns the number of routes copied, or EnumInvalidPool.
+    int getEnumRoutes(int     poolId,
+                      int     first,
+                      int     num,
+                      int*    routesOut,
+                      int*    sizeRoutesOut,
+                      double* costOut);
+
+    // Pricing over the pool with the current duals: the routes with reduced cost
+    // < -1e-3 (the tolerance of the pricing), most negative first, at most
+    // getMaxNumberOfRoutes() (same outputs as solveSpprc). *minRcOut = minimum reduced
+    // cost over the whole pool (0 for an empty pool): a valid dual bound (the pool holds
+    // every route that can still improve UB). Returns the number of routes, or
+    // EnumInvalidPool.
+    int priceEnumPool(int           poolId,
+                      const double* reducedCosts,
+                      int*          vetRoutesOutput,
+                      int*          sizeVetRoutesOutput,
+                      double*       reducedCostRoutes,
+                      double*       minRcOut);
+
+    // Removes the routes with reduced cost > gap (duals and gap of a converged node).
+    // Returns the new size, or EnumInvalidPool.
+    int filterEnumPool(int poolId, const double* reducedCosts, double gap);
+
+    // Removes the routes that use an arc (i, j) with arcAllowed[i*n+j] = 0 (removed by arc
+    // fixing or by branching). Returns the new size, or EnumInvalidPool.
+    int filterEnumPoolArcs(int poolId, const unsigned char* arcAllowed);
+
+    // New pool with the same routes (for a child node). Returns its id, or EnumInvalidPool.
+    int copyEnumPool(int poolId);
+
+    // Releases the pool (unknown ids are ignored).
+    void freeEnumPool(int poolId);
 }
 
 #endif // C_API_H

@@ -38,7 +38,9 @@ void reverseIndex(int index, int numClie, int &i, int &j)
     j = index % numClie;
 }
 
-typedef Eigen::Array<double, 1, LabelingAlgorithmNS::NumMaxSolSubProb> ArrayReducedCost;
+// Reduced costs of the routes returned by a pricing call. resolveSubProbColuna resizes it to
+// maxRoutes (default NumMaxSolSubProb) when it is smaller.
+typedef Vector<double> ArrayReducedCost;
 
 class VrpLabelingSubProb// : public DW_DecompNS::SubProb
 {
@@ -93,12 +95,42 @@ class VrpLabelingSubProb// : public DW_DecompNS::SubProb
                        const VectorI             &vetVar1,
                        bool                       exact);
 
+    /// Pricing for Coluna. maxRoutes = most routes returned; vetRoutesOut must hold
+    /// maxRoutes * NumMaxRoute entries (enumeration, elementary routes:
+    /// maxRoutes * min(NumMaxRoute, n + 2), n = numClientes); vetRedCost is resized.
+    /// enumData != nullptr: route enumeration instead of pricing (exact must be true): every
+    /// elementary route with reduced cost <= enumData->gap, one per set of customers, in a
+    /// forward run (see LabelingAlgorithmNS::RouteEnumData). If a limit is exceeded,
+    /// enumData->tooManyLabels / tooManyRoutes is set and no route is returned.
     int resolveSubProbColuna(double* 			vetReducedCostInput,
                              int*				vetRoutesOut,
                              int               &sizeVetRoutesOut,
                              ArrayReducedCost  &vetRedCost,
                              bool				exact,
-                             bool              &complete);
+                             bool              &complete,
+                             int                maxRoutes = LabelingAlgorithmNS::NumMaxSolSubProb,
+                             LabelingAlgorithmNS::RouteEnumData *enumData = nullptr);
+
+    /// Route enumeration: completion bounds of the forward and backward enumeration runs,
+    /// (customer, remaining load) in load units (capacity divisor 1); row n = destination.
+    /// From full ng labelings pruned at the gap (buildEnumBounds), much tighter than matDp.
+    EigenMatrixRowD matEnumBoundF, matEnumBoundB;
+    /// matEnumBoundF(u, R) = best reduced cost of a route end u -> ... -> depot with load <= R
+    /// (ng backward labels joined through an arc, or the arc back to the depot);
+    /// matEnumBoundB(v, R) = best reduced cost of a route start depot -> ... -> u -> v with
+    /// load <= R (ng forward labels). Each entry is also at least the matDp bound.
+    void buildEnumBounds(FloatType gap, int capacityGcdF, int capacityGcdB);
+
+    /// Route enumeration: ng-sets with every customer (elementary routes). Built on first use.
+    LabelingAlgorithmNS::NgSet ngSetElementary;
+    bool                       ngSetElementaryBuilt = false;
+
+    /// Reduced cost of the route 0 custs[0] .. custs[k-1] 0 with the arc reduced costs
+    /// reducedCosts (n x n, Coluna layout: (i, 0) = arc back to the depot) plus the
+    /// penalties of the rank-1 cuts in labelingDataForward (updateRank1CutsData must have
+    /// run), charged as in extendLabelForward (limited memory included).
+    double routeReducedCost(const double *reducedCosts, const int *custs, int k);
+
 
     /// Completion bound (shared by the exact pricing and the arc fixing).
     EigenMatrixRowD matDpColuna;
@@ -140,7 +172,22 @@ class VrpLabelingSubProb// : public DW_DecompNS::SubProb
                            const Eigen::VectorX<FloatType> &vetRedCostForward,
                            int                                    *vetRoutesOut,
                            int                                    &sizeVetRoutesOut,
-                           ArrayReducedCost                       &vetRedCost);
+                           ArrayReducedCost                       &vetRedCost,
+                           int                                     maxRoutes);
+
+    /// Bidirectional route enumeration: joins the forward enumeration labels (load <=
+    /// splitLoad) with the backward ones through every arc (u, v) when the visited sets are
+    /// disjoint, the load fits and rc <= gap; keeps the cheapest route (distance) of every
+    /// set of customers, the forward run's own routes included. Writes them to vetRoutesOut
+    /// / vetRedCost and returns their number; more than enumData.maxRoutes: sets
+    /// enumData.tooManyRoutes and returns 0.
+    int mergeEnumeration(FloatType                        splitLoad,
+                         int                              numSolForward,
+                         const Eigen::VectorX<FloatType> &vetRedCostForward,
+                         int                             *vetRoutesOut,
+                         int                             &sizeVetRoutesOut,
+                         ArrayReducedCost                &vetRedCost,
+                         LabelingAlgorithmNS::RouteEnumData &enumData);
 
 }; // END MySubProb
 

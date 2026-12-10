@@ -75,6 +75,14 @@ const ArcFixing      = true
 const MaxNbCutRounds = 20       # cut rounds at the root (ColCutGenConquer)
 const FixRcTol       = 1e-4     # same as the column submission threshold
 const ubArcFixing    = Ref(Inf) # set from primalBound in createModel
+
+# Integer route costs (CVRPLIB distances are rounded): a solution better than UB costs at
+# most UB - 1. So the gap of the arc fixing, the enumeration and the pool is UB - 1 - zLP,
+# and a node whose bound is above UB - 1 is pruned (opt_atol = 0.999 in the tree search and
+# the conquer; not in the column generation, which would then stop before the LP converges).
+const IntegerCosts = Ref(true)                 # set in createModel from the arc weights
+ubEff()   = (IntegerCosts[] && isfinite(ubArcFixing[])) ? ubArcFixing[] - 1.0 : ubArcFixing[]
+optAtol() = IntegerCosts[] ? 0.999 : Coluna.DEF_OPTIMALITY_ATOL
 const rootDone       = Ref(false)   # true once strong branching starts (NodeArcFixing: root fixes at every call)
 const tFixing        = Ref(0.0)
 
@@ -171,6 +179,7 @@ function Coluna.Algorithm.run!(::RootDoneMarker, env::Coluna.Env,
     return false                                   # the master is not changed
 end
 
+include(joinpath(@__DIR__, "Enumeration.jl"))  # route enumeration + pool pricing (before NodeArcFixing)
 include(joinpath(@__DIR__, "NodeArcFixing.jl")) # per-node arc fixing (record unit)
 include(joinpath(@__DIR__, "ColumnCleanup.jl")) # column cleanup in the master
 include(joinpath(@__DIR__, "CutCleanup.jl"))   # cut pool cleanup (CutCleanup)
@@ -206,6 +215,7 @@ function strongBranchingAlgo()
             Coluna.Algorithm.BranchingPhase(
                 SbNumCandCG,
                 Coluna.Algorithm.ColCutGenConquer(
+                    opt_atol = optAtol(),
                     colgen = colgenAlgo(),
                     primal_heuristics = Coluna.Algorithm.ParameterizedHeuristic[],
                     before_cutgen_user_algorithm =
@@ -221,6 +231,7 @@ end
 
 function createModel(inst::CvrpData; primalBound::Float64 = Inf)
 
+    IntegerCosts[] = all(isinteger, values(inst.arc_weights))
 
     @axis(VehicleTypes, [1])
 
@@ -236,7 +247,9 @@ function createModel(inst::CvrpData; primalBound::Float64 = Inf)
             maxnumnodes = 10000000,
             explorestrategy = Coluna.TreeSearch.BestDualBoundStrategy(),
             dividealg = dividealg,
+            opt_atol = optAtol(),
             conqueralg = Coluna.Algorithm.ColCutGenConquer(
+                opt_atol = optAtol(),
                 colgen = colgenAlgo(),
                 # Restricted master heuristic only at the root (max_depth = 0).
                 # Coluna's default runs it at every node (its `frequency` field is not
@@ -248,6 +261,10 @@ function createModel(inst::CvrpData; primalBound::Float64 = Inf)
                     1.0, 1.0, 1, 0, "Restricted Master IP")],
                 before_cutgen_user_algorithm =
                     Coluna.Algorithm.BeforeCutGenAlgo(CutCleanup(false), "Cut cleanup"),
+                # Set-partitioning MIP over the enumeration pool (Enumeration.jl): closes
+                # the node when the pool is small. Arguments: algorithm, min depth, name.
+                node_finalizer = Coluna.Algorithm.NodeFinalizer(
+                    EnumMipFinalizer(), 0, "Enumeration MIP"),
                 # Cut rounds per node (Coluna's default is 3; the root needs more).
                 max_nb_cut_rounds = MaxNbCutRounds
             )
@@ -297,6 +314,7 @@ function createModel(inst::CvrpData; primalBound::Float64 = Inf)
     ubArcFixing[]  = primalBound
     rootDone[]     = false
     nodeArcFixingReset!()          # NodeArcFixing.jl
+    enumerationReset!()            # Enumeration.jl
     columnCleanupReset!()          # ColumnCleanup.jl
     empty!(cutAge)                 # cut ages (CutCleanup.jl)
     colgenHelpersReset!()          # ColGenHelpers.jl
@@ -323,6 +341,7 @@ function createModel(inst::CvrpData; primalBound::Float64 = Inf)
     println("  exact:     ", tExact[], " s in ", nExact[], " calls")
     println("Time in arc fixing: ", tFixing[], " s")
     nodeArcFixingPrint()
+    enumerationPrint()
     columnCleanupPrint()
     colgenHelpersPrint()
     lpDualsPrint()
@@ -399,9 +418,11 @@ end
 # run: first run with r* = -FixRcTol; if the run finds r* < -FixRcTol, run again with the
 # larger gap. zLP = LP value of the current node. Returns the number of arcs removed.
 const nFixReruns = Ref(0)
+const lastFixGap = Ref(NaN)   # gap of the last fixArcs call (NaN: no valid gap); Enumeration.jl
 
 function fixArcs(zLP, inst)
-    UB = ubArcFixing[]
+    lastFixGap[] = NaN
+    UB = ubEff()                  # UB - 1 with integer costs
     isfinite(UB) || return 0
     n = inst.n
     K = inst.numberOfVehicles
@@ -426,6 +447,7 @@ function fixArcs(zLP, inst)
         tFixing[] += t
     end
 
+    lastFixGap[] = gap
     newly = 0
     for k in eachindex(vetArcMin)
         if !removedArcs[k] && isfinite(vetReducedCosts[k]) && vetArcMin[k] > gap
@@ -595,6 +617,12 @@ function pricing_callback_heuristic(cbdata, model, x)
     @ctime "reduced costs (callback)" populateReducedCosts(cbdata, model, x)
     @ctime "rank-1 duals" r1LoadPricingCuts!(cbdata)      # Rank1Cuts.jl
 
+    # Route enumeration done in this branch: the pool replaces the labeling (Enumeration.jl)
+    if activePool[] >= 0
+        @ctime "pool pricing" poolPricingCallback(cbdata, model, x, sp_id)
+        return
+    end
+
     numGeneratedRoutes = 0
 
     # 2. Call the SPPRC solver
@@ -677,6 +705,11 @@ function pricing_callback_exact(cbdata, model, x)
     populateReducedCosts(cbdata, model, x)
     r1LoadPricingCuts!(cbdata)                               # Rank1Cuts.jl
     sp_id = BD.callback_spid(cbdata, model)
+
+    if activePool[] >= 0                                     # Enumeration.jl
+        poolPricingCallback(cbdata, model, x, sp_id)
+        return
+    end
 
     # 2. Call the SPPRC solver
     sizeVetRoutesOutput = Ref{Cint}(0)

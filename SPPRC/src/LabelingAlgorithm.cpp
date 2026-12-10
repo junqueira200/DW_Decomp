@@ -180,6 +180,69 @@ void LabelingAlgorithmNS::selectXArcs(const Vet3D_ResCost &vetMatResCostForwardC
 
 }
 
+namespace
+{
+// Route enumeration: bucket of the label (no ordering: appended) and dominance by
+// (customer, set of visited customers) with the distance as criterion (RouteEnumData).
+// Returns nullptr if a label with the same key and a cost <= is already known. A more
+// expensive label with the same key is retired (active = false): if it is still in an open
+// bucket it is never extended, at the destination it is not written out.
+LabelingAlgorithmNS::Bucket *enumDominance(int                               cust,
+                                           LabelingAlgorithmNS::Label        *label,
+                                           LabelingAlgorithmNS::LabelingData &lData,
+                                           int                               dest,
+                                           int                              &correctPos,
+                                           LabelingAlgorithmNS::RouteEnumData &ed)
+{
+    using namespace LabelingAlgorithmNS;
+    Bucket *bucket;
+    label->cust = cust;
+    if(cust != dest)
+    {
+        label->i = lData.getIndex(0, label->vetResources[0]);
+        label->j = (lData.numMainResources > 1) ? lData.getIndex(1, label->vetResources[1]) : 0;
+        bucket   = &lData.vetMatBucketForward[cust].mat(label->i, label->j);
+    }
+    else
+    {
+        label->i = 0;
+        label->j = 0;
+        bucket   = &lData.vetMatBucketForward[dest].mat(0, 0);
+    }
+
+    auto [it, inserted] =
+        ed.best.try_emplace(RouteEnumData::Key{label->bitSetNg, cust},
+                            RouteEnumData::Entry{label->cost, label, label->index});
+    if(!inserted)
+    {
+        RouteEnumData::Entry &e = it->second;
+        if(e.cost <= label->cost + FloatEp)
+            return nullptr;
+
+        // The known label is more expensive: retire it if it is still alive (the pool
+        // may have reused its memory: then the index differs).
+        if(e.label->index == e.index && e.label->active)
+        {
+            e.label->active = false;
+            if(cust == dest)
+                ed.numRoutes -= 1;
+        }
+        e = RouteEnumData::Entry{label->cost, label, label->index};
+    }
+
+    if(cust == dest)
+    {
+        if(++ed.numRoutes > ed.maxRoutes)
+            ed.tooManyRoutes = true;
+    }
+    else if(++ed.numLabels > ed.maxLabels)   // labels created (retired ones included)
+        ed.tooManyLabels = true;
+
+    correctPos = bucket->sizeVetPtrLabel;
+    return bucket;
+}
+} // namespace
+
 /** ***************************************************************************************************
  *  ***************************************************************************************************
  *
@@ -243,8 +306,22 @@ bool LabelingAlgorithmNS::
                             ArcFixingData              *fixing,
                             bool                        heurUseNg,
                             bool						resetLabelPool,
-                            FloatType                   maxExtendLoad)
+                            FloatType                   maxExtendLoad,
+                            int                         maxSol,
+                            RouteEnumData              *enumData)
 {
+    // Route enumeration: elementary routes with rc <= gap (see RouteEnumData). Forward run
+    // only, without closed buckets; lData.trackCost sums the distance in Label::cost.
+    lData.trackCost = (enumData != nullptr);
+    if(enumData)
+        enumData->reset();
+    if(vetRedCost.size() < maxSol)
+        vetRedCost.resize(maxSol);
+    // Most entries of vetSol: NumMaxRoute per route (ng-routes may repeat customers);
+    // enumeration: elementary routes 0 c1 .. ck 0 with k <= numCust - 2.
+    const int64_t maxSizeVetSol = (int64_t)maxSol *
+        (enumData ? std::min(NumMaxRoute, numCust + 1) : NumMaxRoute);
+
     static Vet3D_ResCost vetMatResCostForward(vetMatResCostForwardConst);
 
     vetMatResCostForward.copy(vetMatResCostForwardConst);
@@ -302,6 +379,7 @@ bool LabelingAlgorithmNS::
         labelPtr->bitSetNg[0] = true;
         labelPtr->rank1State.reset();
         labelPtr->rank1Counter.fill(0);
+        labelPtr->cost = 0.0;
 
         labelPtr->i = i;
         labelPtr->j = j;
@@ -341,7 +419,7 @@ bool LabelingAlgorithmNS::
     labelPtr = nullptr;
     labelBackwardPtr = nullptr;
     // TEST (ExactDestKeepAll): no dominance among complete routes in exact calls.
-    destNoDominanceG = exact && ExactDestKeepAll && !fixing;
+    destNoDominanceG = exact && ExactDestKeepAll && !fixing && !enumData;
 
     int    numIt = 0;
     int    maxSize = 0;
@@ -381,6 +459,10 @@ bool LabelingAlgorithmNS::
 
     auto funcStop = [&]()
     {
+        // Enumeration: everything, unless a limit was exceeded (then the result is void).
+        if(enumData)
+            return enumData->tooManyLabels || enumData->tooManyRoutes;
+
         // Exact labeling: explore everything, unless enough columns were already
         // found (then the search is incomplete: see `complete`).
         if(exact)
@@ -399,14 +481,17 @@ bool LabelingAlgorithmNS::
         // the end returns more columns per call and needs fewer colgen iterations;
         // roots E-n76 13.8 -> 12.1 s, E-n101 44.1 -> 40.2 s; E-n76 4-min tree DB
         // 673.17 -> 673.28.)
-        if(sizeMatForwardDest >= HeurMaxSolSubProb)
+        if(sizeMatForwardDest >= std::min(maxSol, HeurMaxSolSubProb))
             return true;
 
         return false;
     };
 
     // Arc fixing run: keep every label whose bound is < gap (normal pricing: < 0).
-    const FloatType pruneThreshold = fixing ? fixing->gap : (FloatType)-TolObjSubProb;
+    // Enumeration: keep every label whose bound is <= gap.
+    const FloatType pruneThreshold = enumData ? enumData->gap + FloatEp
+                                   : fixing   ? fixing->gap
+                                              : (FloatType)-TolObjSubProb;
 
     // Labels are processed load layer by load layer (j = load bucket, ascending), as in
     // the bucket graph (Sadykov et al. 2021). The load only grows along a route, so a new
@@ -424,6 +509,13 @@ bool LabelingAlgorithmNS::
     auto closeLabel = [&](Label *label, int cust)
     {
         Bucket &closed = lData.vetMatBucketForwardClosed[cust].mat(label->i, label->j);
+        // Enumeration: the closed labels are only read by the merge (no dominance scan),
+        // so no order and no cBest: append (a sorted insert shifts large buckets).
+        if(enumData)
+        {
+            closed.addElement(closed.sizeVetPtrLabel, label);
+            return;
+        }
         closed.addElement(lowerBoundIdx(label->vetResources[0], &closed), label);
 
         auto &cBest = lData.vetMatClosedCBest[cust];
@@ -635,7 +727,12 @@ bool LabelingAlgorithmNS::
                                         continue;
                                     }
 
-                                    if(labelPtrAux->vetResources[0] >= -TolObjSubProb)
+                                    // Enumeration: every route with rc <= gap (none in the
+                                    // backward run of the bidirectional enumeration).
+                                    const FloatType destLimit = enumData
+                                        ? enumData->gap + FloatEp : (FloatType)-TolObjSubProb;
+                                    if(labelPtrAux->vetResources[0] >= destLimit ||
+                                       (enumData && !enumData->keepRoutes))
                                     {
 
                                         vetLabelPoolG[newCust].delT(labelPtrAux);
@@ -669,7 +766,10 @@ bool LabelingAlgorithmNS::
 
                                 }
 
-                                Bucket *bucket  = dominanceIntraBucketSlow(tAux, labelPtrAux, lData,
+                                Bucket *bucket  = enumData
+                                    ? enumDominance(tAux, labelPtrAux, lData, dest, correctPos,
+                                                    *enumData)
+                                    : dominanceIntraBucketSlow(tAux, labelPtrAux, lData,
                                                    nullptr, numRes, dest, correctPos,
                                                    heurUseNg || exact);
 
@@ -758,7 +858,9 @@ bool LabelingAlgorithmNS::
                             // No extension was feasible: nothing points to this label.
                             vetLabelPoolG[cust].delT(labelPtr);
                         }
-                        else if(UseClosedBuckets)   // TEMP test: closed buckets off
+                        // Enumeration: closed buckets only for the bidirectional merge
+                        // (limitedLoad); they play no role in its dominance.
+                        else if(UseClosedBuckets && (!enumData || limitedLoad))
                         {
                             // Keep the extended label in the closed bucket (see
                             // closeLabel). Also needed in the heuristic: disabling it
@@ -805,7 +907,7 @@ bool LabelingAlgorithmNS::
                         int    numSol =
                             lData.doMerge(labelPtr, vetMaxResources, matBoundRes, numRes, ngSet);
 
-                        if(numSol >= NumMaxSolSubProb)
+                        if(numSol >= maxSol)
                         {
                             stop = true;
                             break;
@@ -825,10 +927,58 @@ bool LabelingAlgorithmNS::
         }
     }
 
+    // Enumeration: every active route at the destination (one per set of customers), or
+    // nothing if a limit was exceeded.
+    if(enumData)
+    {
+        lData.trackCost = false;
+        numSol     = 0;
+        sizeVetSol = 0;
+        if(enumData->tooManyLabels || enumData->tooManyRoutes)
+            return false;
+
+        Bucket &destBucket = lData.vetMatBucketForward[dest].mat(0, 0);
+        static VectorI vetPath(NumMaxRoute + 2);
+        int64_t next = 0;
+        for(int l = 0; l < destBucket.sizeVetPtrLabel; ++l)
+        {
+            Label *label = destBucket.vetPtrLabel[l];
+            if(!label->active)
+                continue;                      // a cheaper route covers the same customers
+            if(numSol >= maxSol)
+            {
+                enumData->tooManyRoutes = true;
+                numSol     = 0;
+                sizeVetSol = 0;
+                return false;
+            }
+
+            // dest label -> ... -> start label (customer 0); the route is written 0 .. 0
+            int size = 0;
+            vetPath[size++] = 0;
+            for(Label *lb = label->ptrLabel; lb; lb = lb->ptrLabel)
+                vetPath[size++] = lb->cust;
+
+            if(next + size > maxSizeVetSol)
+            {
+                std::printf("Error, enumeration output: %lld entries > %lld\n",
+                            (long long)(next + size), (long long)maxSizeVetSol);
+                PRINT_THROW();
+            }
+            for(int k = size - 1; k >= 0; --k)
+                vetSol[next++] = vetPath[k];
+            vetRedCost[numSol] = label->vetResources[0];
+            ++numSol;
+        }
+        sizeVetSol = (int)next;
+        return numSol > 0;
+    }
+
     if(lData.vetMatBucketForward[dest].mat(0, 0).sizeVetPtrLabel > 0)
     {
-        // Most routes returned: NumMaxSolSubProb (exact), HeurMaxSolSubProb (heuristic).
-        const int maxOut = exact ? NumMaxSolSubProb : HeurMaxSolSubProb;
+        // Most routes returned: maxSol (exact, default NumMaxSolSubProb),
+        // HeurMaxSolSubProb (heuristic).
+        const int maxOut = exact ? maxSol : std::min(maxSol, HeurMaxSolSubProb);
         numSol = std::min(lData.vetMatBucketForward[dest].mat(0, 0).sizeVetPtrLabel, maxOut);
 
         auto getReducedCost = [](Label* label)->double{return label->vetResources[0];};
@@ -882,9 +1032,9 @@ bool LabelingAlgorithmNS::
 
             for(int i=size-1; i >= 0; --i)
             {
-                if(next >= NumMaxSolSubProb*NumMaxRoute)
+                if(next >= maxSizeVetSol)
                 {
-                    std::printf("Error, next(%d) >= max(%d)\n", next, NumMaxSolSubProb*NumMaxRoute);
+                    std::printf("Error, next(%d) >= max(%lld)\n", next, (long long)maxSizeVetSol);
                     PRINT_THROW();
                 }
 
@@ -988,6 +1138,10 @@ bool LabelingAlgorithmNS::extendLabelForward(Label*				  label,
     newLabel->bitSetNg = (label->bitSetNg & ngSet.vetNgSet[t]);
     newLabel->bitSetNg.set(t);
 
+    // Route enumeration: distance of the path (the destination is the depot, node 0)
+    if(lData.trackCost)
+        newLabel->cost = label->cost + lData.matDist(custI, (t < lData.matDist.cols()) ? t : 0);
+
     newLabel->ptrLabel = label;
     newLabel->active = true;
     newLabel->typeLabel = Forward;
@@ -997,26 +1151,18 @@ bool LabelingAlgorithmNS::extendLabelForward(Label*				  label,
         // arc (custI, t).
         newLabel->rank1State = label->rank1State & lData.keepArc(custI, t);
 
-        const VectorI& vetCuts = lData.rank1CutsOfCust[t];
-        int size = lData.sizeRank1CutsOfCust[t];
+        // The index holds only cuts < sizeVetRank1Cut (buildRank1Index, Label.cpp), so no
+        // range checks here: raw pointer for the index, operator[] for the bitset.
+        const int *vetCuts = lData.rank1CutsOfCust[t].data();
+        const int  size    = lData.sizeRank1CutsOfCust[t];
 
-        for(int i=0; i < size; ++i)
+        for(int i = 0; i < size; ++i)
         {
-            int cutId = vetCuts[i];
-            if(cutId >= lData.sizeVetRank1Cut)
-            {
-                std::printf("Error, cut index is greater then the number of active cuts\n");
-                PRINT_THROW();
-            }
-
-            if(newLabel->rank1State[cutId])        // counter 1 kept along (custI, t)
-            {
-                newLabel->vetResources[0] += lData.vetRank1Cut[cutId].penalty;
-                newLabel->rank1State.reset(cutId);
-            }
-            else
-                newLabel->rank1State.set(cutId);
-
+            const int cutId = vetCuts[i];
+            auto bit = newLabel->rank1State[cutId];  // counter of the SR cut (0 or 1)
+            if(bit)                                  // 1 kept along (custI, t): 2nd visit
+                newLabel->vetResources[0] += lData.rank1Penalty[cutId];
+            bit.flip();                              // 0 -> 1, 1 -> 0
         }
     }
     else
