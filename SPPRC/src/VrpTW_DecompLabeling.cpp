@@ -12,6 +12,8 @@
 #include "sefe_array.h"
 #include "LowerBound.h"
 #include <set>
+#include <cstdlib>
+#include <string>
 #include <algorithm>
 #include "LowerBound.h"
 
@@ -38,6 +40,11 @@ VrpTW_DecompLabelingNS::VrpLabelingSubProb::VrpLabelingSubProb(
 
     instVrpTw = &instVrpTw_;
     double numSteps = 10.0; // 20 // 10
+
+    if(const char *e = std::getenv("SPPRC_ADAPTIVE_RC"))
+        AdaptiveRcBucketsG = std::string(e) != "0";
+    if(const char *e = std::getenv("SPPRC_RC_PRINT"))
+        PrintRcBucketsG = std::string(e) == "1";
 
     vetStepSize[0].stepSize = 500.0; // 200
     vetStepSize[0].start = -1000;       // -500
@@ -876,6 +883,15 @@ int VrpTW_DecompLabelingNS::VrpLabelingSubProb::
 {
     // A heuristic result is never complete; the exact call sets it below.
     complete = !exact;
+
+    // Adaptive reduced-cost buckets: every RcBucketEvery calls, the range follows the label
+    // reduced costs seen since the last update (forward and backward data separately).
+    static int numPricingCalls = 0;
+    if(AdaptiveRcBucketsG && ++numPricingCalls % RcBucketEvery == 0)
+    {
+        labelingDataForward.adaptRcBuckets();
+        labelingDataBackward.adaptRcBuckets();
+    }
 
     static Eigen::VectorX<FloatType> vetRedCostFT(NumMaxSolSubProb);
     EigenMatrixRowD       *ptrMatDp = &matDpColuna;

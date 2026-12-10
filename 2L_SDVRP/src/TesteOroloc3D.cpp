@@ -39,12 +39,12 @@ using namespace RandomKeyNS;
 using namespace GA_NS;
 //using namespace ContainerLoadingCP;
 
-constexpr bool RunIrace 		= false;   // true: only the BRKGA (model BrkgaModel), cost to --outputIrace
+constexpr bool RunIrace 		= true;    // true: only the BRKGA (model BrkgaModel), cost to --outputIrace
 constexpr bool PrintBrkgaStat 	= false;
 // BRKGA used by irace and by testeOroloc3D_2 (model 4):
 //   1 = BRKGA of model 1 (GA.cpp): feasible at every stop, the items do not move;
 //   2 = BRKGA of model 2 (GA2.cpp): feasible at every stop, the items can move.
-constexpr int  BrkgaModel 		= 1;
+constexpr int  BrkgaModel 		= 2;
 // testeOroloc3D_2 (RunIrace = false): which models run on every truck
 constexpr bool RunCpModels 		= false;   // CP models 0, 1, 2 (and the MILP, 3, with --modelType 3)
 constexpr bool RunBrkga 		= true;    // the BRKGA of BrkgaModel, as model 4

@@ -25,6 +25,23 @@ inline bool      exactLabelingG = false;
 inline bool      PrintG = false;
 // Prints per-call information of the pricing (number of iterations, routes, ...)
 inline bool      PrintIterInfoG = false;
+// Adaptive reduced-cost buckets (resource 0). The vetNumSteps[0] buckets were a fixed range
+// [-1000, 1500): when the duals are large (e.g. a master still on artificial variables) the
+// label reduced costs are far outside it and almost every label falls into one bucket
+// (M-n121-k7: route reduced costs ~ -93000, 75% of the time in the intra-bucket dominance).
+// Every RcBucketEvery pricing calls (resolveSubProbColuna), with a sample of the reduced costs
+// of the labels put into buckets since the last update (LabelingData::adaptRcBuckets):
+//  - more than RcOutsideFrac of the sample outside the default range: the range is set to the
+//    5th..95th percentile of the sample;
+//  - else the default range is used (the percentile grid made every pricing call 30-70%
+//    slower on E-n76-k8 / E-n101-k8, where the default range fits).
+// env SPPRC_ADAPTIVE_RC = 0 / 1 overrides it, SPPRC_RC_PRINT = 1 prints every change.
+inline bool      AdaptiveRcBucketsG = true;
+inline bool      PrintRcBucketsG    = false;
+constexpr int    RcBucketEvery      = 10;
+constexpr int    RcSampleMax        = 8192;   // sample size (halved with a doubled stride when full)
+constexpr int    RcSampleMin        = 200;    // fewer values: keep the current range
+constexpr double RcOutsideFrac      = 0.5;
 // Rank-1 cuts: the NgHotCustomersG customers in S of the most loaded cuts go into every
 // ng-set, each replacing the farthest non-hot customer, so |N(i)| stays NgSetSize
 // (setRank1Cuts, before each pricing call). 0 = off. C API: setNgHotCustomers(k).

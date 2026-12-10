@@ -254,6 +254,22 @@ class LabelingData
 
     void   flushLabel();
     int    getIndex(int resource, FloatType val);
+
+    // Adaptive reduced-cost buckets (AdaptiveRcBucketsG): sample of the reduced costs passed
+    // to getIndex(0, .) since the last update. When the sample is full, every other value is
+    // dropped and the stride doubles, so it covers the whole period.
+    std::vector<FloatType> rcSample;
+    int                    rcSampleStride = 1;
+    int                    rcSampleTick   = 0;
+    Step                   rcDefaultStep;   // range given to the constructor (resource 0)
+    // vetMatBound, matForwardRange and matBackwardRange from vetStepSize (constructor and
+    // adaptRcBuckets)
+    void buildBucketBounds();
+    // More than RcOutsideFrac of rcSample outside the default range: spreads the
+    // vetNumSteps[0] reduced-cost buckets over the 5th..95th percentile of rcSample; else
+    // back to the default range. Clears rcSample. Only between labeling calls (the buckets
+    // are flushed at the start of each call). Returns true if the range changed.
+    bool adaptRcBuckets();
     void   removeLabel(Label *label);
     Label *getBestLabel(int cust);
 

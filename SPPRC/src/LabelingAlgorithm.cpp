@@ -21,6 +21,7 @@
 #include "LowerBound.h"
 #include "MemoryPool.h"
 #include <algorithm>
+#include <cmath>
 #include <list>
 #include "Aux.h"
 #include "LabelingUtils.h"
@@ -1225,6 +1226,13 @@ LabelingAlgorithmNS::LabelingData::LabelingData(const Eigen::Vector<Step, 2> &ve
     rank1KeepArc45        = Vector<std::bitset<MaxActiveCuts45>>(numCust * numCust);
     sizeVetRank1Cut45     = 0;
 
+    vetMaxResources = vetMaxResources_;
+    rcDefaultStep   = vetStepSize[0];
+    buildBucketBounds();
+}
+
+void LabelingAlgorithmNS::LabelingData::buildBucketBounds()
+{
     vetMatBound = Vector<Matrix<Bound, false>>(2);
 
     // Generates matBound
@@ -1257,7 +1265,6 @@ LabelingAlgorithmNS::LabelingData::LabelingData(const Eigen::Vector<Step, 2> &ve
         }
     }
 
-    vetMaxResources = vetMaxResources_;
 
     // Create the index for matForwardRange and matBackwardRang
 
@@ -1287,8 +1294,81 @@ LabelingAlgorithmNS::LabelingData::LabelingData(const Eigen::Vector<Step, 2> &ve
     }
 }
 
+bool LabelingAlgorithmNS::LabelingData::adaptRcBuckets()
+{
+    const int n = vetNumSteps[0];
+    auto      clear = [&]() {
+        rcSample.clear();
+        rcSampleStride = 1;
+        rcSampleTick   = 0;
+    };
+    if(n < 2 || (int)rcSample.size() < RcSampleMin)
+    {
+        clear();
+        return false;
+    }
+
+    // Share of the sample outside the default range [start, start + n * stepSize) (the
+    // first and last buckets also take the values below / above it)
+    Step           &st   = vetStepSize[0];
+    const Step     &def  = rcDefaultStep;
+    const FloatType defHi = def.start + (FloatType)n * def.stepSize;
+    size_t          outside = 0;
+    for(FloatType v : rcSample)
+        outside += (v < def.start || v >= defHi);
+    if((double)outside < RcOutsideFrac * (double)rcSample.size())
+    {
+        clear();
+        if(st.start == def.start && st.stepSize == def.stepSize && st.end == def.end)
+            return false;
+        st = def;                                // the default range fits: back to it
+        buildBucketBounds();
+        if(PrintRcBucketsG)
+            std::printf("rc buckets: default [%.2f, %.2f), step %.2f\n", st.start, defHi,
+                        st.stepSize);
+        return true;
+    }
+
+    const size_t k05 = rcSample.size() / 20;
+    const size_t k95 = rcSample.size() - 1 - rcSample.size() / 20;
+    std::nth_element(rcSample.begin(), rcSample.begin() + k05, rcSample.end());
+    const FloatType lo = rcSample[k05];
+    std::nth_element(rcSample.begin(), rcSample.begin() + k95, rcSample.end());
+    const FloatType hi = rcSample[k95];
+    clear();
+    if(!(hi - lo > 1e-6) || !std::isfinite(lo) || !std::isfinite(hi))
+        return false;
+
+    // getIndex: val <= start -> 0, val >= end -> n-1, else (val - start) / stepSize (<= n-2)
+    const FloatType stepSize = (hi - lo) / (FloatType)(n - 1);
+    if(st.start == lo && st.stepSize == stepSize)
+        return false;
+    st.start    = lo;
+    st.stepSize = stepSize;
+    st.end      = lo + (FloatType)(n - 1) * stepSize;
+    buildBucketBounds();
+    if(PrintRcBucketsG)
+        std::printf("rc buckets: [%.2f, %.2f), step %.2f (%d buckets)\n", st.start, st.end,
+                    st.stepSize, n);
+    return true;
+}
+
 int LabelingAlgorithmNS::LabelingData::getIndex(int resource, FloatType val)
 {
+    // Adaptive reduced-cost buckets: sample of the label reduced costs
+    if(resource == 0 && AdaptiveRcBucketsG && ++rcSampleTick >= rcSampleStride)
+    {
+        rcSampleTick = 0;
+        rcSample.push_back(val);
+        if((int)rcSample.size() >= RcSampleMax)
+        {
+            size_t k = 0;
+            for(size_t t = 0; t < rcSample.size(); t += 2)
+                rcSample[k++] = rcSample[t];
+            rcSample.resize(k);
+            rcSampleStride *= 2;
+        }
+    }
 
     const FloatType start = vetStepSize[resource].start;
     const FloatType end = vetStepSize[resource].end;
