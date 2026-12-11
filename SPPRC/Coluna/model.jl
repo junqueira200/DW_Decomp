@@ -146,6 +146,7 @@ end
 # heuristic there, and these
 # nodes are not counted by maxnumnodes (after_conquer! is not called for them).
 global UseStrongBranching::Bool = true
+const RootHeuristic = get(ENV, "SPPRC_ROOT_HEUR", "1") != "0"   # restricted master IP at the root
 const SbNumCandLP = parse(Int, get(ENV, "SPPRC_SB_LP", "20"))   # SPPRC_SB_LP overrides
 const SbNumCandCG = 1   # was 2 (2026-12-02: half of the SB child conquers were discarded)
 const SbVerbose   = false   # true = print the score of every candidate
@@ -257,9 +258,11 @@ function createModel(inst::CvrpData; primalBound::Float64 = Inf)
                 # used in Coluna 0.8.2), solving a MIP each time.
                 # Arguments: algorithm, root_priority, nonroot_priority, frequency,
                 # max_depth, name. Use ParameterizedHeuristic[] to turn it off.
-                primal_heuristics = [Coluna.Algorithm.ParameterizedHeuristic(
+                # SPPRC_ROOT_HEUR=0: no heuristic (profile 2026-12-11: 6.3 s = 5% of E-n101-k8).
+                primal_heuristics = RootHeuristic ? [Coluna.Algorithm.ParameterizedHeuristic(
                     Coluna.Algorithm.RestrictedMasterHeuristic(),
-                    1.0, 1.0, 1, 0, "Restricted Master IP")],
+                    1.0, 1.0, 1, 0, "Restricted Master IP")] :
+                    Coluna.Algorithm.ParameterizedHeuristic[],
                 before_cutgen_user_algorithm =
                     Coluna.Algorithm.BeforeCutGenAlgo(CutCleanup(false), "Cut cleanup"),
                 # Set-partitioning MIP over the enumeration pool (Enumeration.jl): closes
@@ -316,6 +319,7 @@ function createModel(inst::CvrpData; primalBound::Float64 = Inf)
     rootDone[]     = false
     nodeArcFixingReset!()          # NodeArcFixing.jl
     enumerationReset!()            # Enumeration.jl
+    sbWarmReset!()                 # SbLpMethod.jl
     columnCleanupReset!()          # ColumnCleanup.jl
     empty!(cutAge)                 # cut ages (CutCleanup.jl)
     colgenHelpersReset!()          # ColGenHelpers.jl
@@ -337,6 +341,7 @@ function createModel(inst::CvrpData; primalBound::Float64 = Inf)
     optimize!(model)
     timersPrint()
     UseTimers && lpStatsPrint()     # Timers.jl: master LP solves, slow vs fast
+    sbWarmPrint()                  # SbLpMethod.jl: parent bases in strong branching
 
     println("Time in solveSpprc: ", tSpprc[], " s")
     println("  heuristic: ", tHeur[],  " s in ", nHeur[],  " calls")

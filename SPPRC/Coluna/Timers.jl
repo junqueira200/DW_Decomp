@@ -173,7 +173,10 @@ function CA.optimize_with_moi!(optimizer::CMP.MoiOptimizer, form::DwMasterForm,
                                               CA.OptimizationState},
                                         optimizer, form, algo, result)
     inner = CMP.getinner(optimizer)
-    it   = try Int(MOI.get(inner, MOI.SimplexIterations())) catch; -1 end
+    # Only after an LP: after the restricted master MIP (root heuristic) without a solution
+    # CPLEX prints "CPLEX Error 1217: No solution exists" for this query.
+    isLp = inner isa CPLEX.Optimizer && CPLEX.CPXgetprobtype(inner.env, inner.lp) == 0   # after the solve
+    it   = isLp ? (try Int(MOI.get(inner, MOI.SimplexIterations())) catch; -1 end) : -1
     cols = try Int(MOI.get(inner, MOI.NumberOfVariables())) catch; -1 end
     rows = try sum(Int(MOI.get(inner, MOI.NumberOfConstraints{MOI.ScalarAffineFunction{Float64}, S}()))
                    for S in (MOI.GreaterThan{Float64}, MOI.LessThan{Float64}, MOI.EqualTo{Float64}))

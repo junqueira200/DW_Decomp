@@ -18,6 +18,6 @@ global vetRoutesOutput::Vector{Cint}          = zeros(Cint, getSizeVetRoutesOutp
 global vetReducedCostsRoutes::Vector{Float64} = zeros(getMaxNumberOfRoutes())
 global vetArcMin::Vector{Float64}             = zeros(inst.n*inst.n)    # out of fixArcsSpprc
 global removedArcs::BitVector                 = falses(inst.n*inst.n)   # arcs fixed to 0 (whole tree)
-# primalBound: known optimum + 1 (E-n51-k5: 521, E-n76-k7: 682; 816). Change it with the instance, or use Inf.
-createModel(inst; primalBound = 816.0)
+# primalBound: known optimum + 1 (E-n51-k5: 521, E-n76-k7: 682; E-n101-k8: 816). Change it with the instance, or use Inf.
+createModel(inst; primalBound = 820.0)
 
