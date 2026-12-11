@@ -58,6 +58,23 @@ void ContainerLoadingCP::BuildModel()
 
     CreateVariables();
     AddConstraints();
+
+    // Diagnostic: a given loading (cpFixedLoadingG) instead of free positions
+    if(cpFixedLoadingG)
+    {
+        static const std::map<Orientation, int> mapOrientationRotation = {
+            {NoRotation, 0}, {RotationZ, 1}, {RotationX, 2}};
+        const std::vector<Array<int, 4>> &fixed = *cpFixedLoadingG;
+        for(size_t i = 0; i < mItems.size() && i < fixed.size(); ++i)
+        {
+            mModelCP.AddEquality(mStartPositionsX[i], fixed[i][0]);
+            mModelCP.AddEquality(mStartPositionsY[i], fixed[i][1]);
+            mModelCP.AddEquality(mStartPositionsZ[i], fixed[i][2]);
+            for(size_t o = 0; o < mItemOrientations.size(); ++o)
+                if(mapOrientationRotation.at(mItemOrientations[o]) == fixed[i][3])
+                    mModelCP.AddEquality(mOrientation[i][o], 1);
+        }
+    }
     // std::printf("End BuildModel\n");
 
     ////AddObjective();

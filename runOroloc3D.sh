@@ -10,16 +10,15 @@ mkdir -p $1/CSV $1/Plot
 cp -r build2 $1
 EXEC=$1/build2/2L_SDVRP_MILP_Main/2L_SDVRP_MILP_Main
 #echo $EXECC
-# Every truck runs the BRKGA of model 1 (feasible at every stop, the items do not move):
-# TesteOroloc3D.cpp, BrkgaModel = 1, RunBrkga = true (RunCpModels = true also runs the CP models
-# 0, 1, 2; add --modelType 3 for the MILP of model 2). The program writes:
+# Every truck runs the CP models 0, 1, 2 (TesteOroloc3D.cpp: RunIrace = false, RunCpModels =
+# true, RunMilp = false, RunBrkga = false). The program writes:
 #   $1/oroloc3D.csv: first line "Date: <yyyy-mm-dd hh:mm:ss>" (when the file is created), then
-#       the header "Inst; Seed; TruckId; NumberOfItems; BRKGA1_Status; BRKGA1_Time" and one line
-#       per truck (Status: FEASIBLE, NOT_FOUND or INFEASIBLE*);
-#   $1/CSV/<inst>_brkga1.csv: "item_id; truck_id; unload; px; py; pz; dx; dy; dz; stop", one
-#       row per item (stop 0: the loading is the same at every stop). Models where the items
-#       move (BRKGA 2, CP model 2, MILP) write one block of rows per stop;
-#   $1/Plot/Brkga1/<inst>.txt: the loading in the Oroloc3D format.
+#       the header "Inst; Seed; TruckId; NumberOfItems; M0_Status; M0_Time; M1_...; M2_..." (plus
+#       the objective columns of model 2, where the items move) and one line per truck;
+#   $1/orolocInfeasible.csv: the trucks with an infeasible model;
+#   $1/CSV/<inst>_model<k>.csv: "item_id; truck_id; unload; px; py; pz; dx; dy; dz; stop", one row
+#       per item (stop 0: the same loading at every stop); model 2 writes one block per stop;
+#   $1/Plot/Model<k>/<inst>.txt: the loading in the Oroloc3D format.
 
 #CONFIG="--compactness 0.8 --axleWeights 0.37 --support 0.12 --lifo 0.53 --itemsNotPacked 0.62 --loadBalancing 0.92 --gaDiscard 0.15 --gaElite 0.18 --gaIslands 4 --gaMigrInterval 72 --gaMigtRate 0.02 --gaInherit 0.72"
 

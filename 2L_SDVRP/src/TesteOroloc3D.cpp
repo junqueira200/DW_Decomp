@@ -39,15 +39,16 @@ using namespace RandomKeyNS;
 using namespace GA_NS;
 //using namespace ContainerLoadingCP;
 
-constexpr bool RunIrace 		= true;    // true: only the BRKGA (model BrkgaModel), cost to --outputIrace
+constexpr bool RunIrace 		= false;   // true: only the BRKGA (model BrkgaModel), cost to --outputIrace
 constexpr bool PrintBrkgaStat 	= false;
 // BRKGA used by irace and by testeOroloc3D_2 (model 4):
 //   1 = BRKGA of model 1 (GA.cpp): feasible at every stop, the items do not move;
 //   2 = BRKGA of model 2 (GA2.cpp): feasible at every stop, the items can move.
 constexpr int  BrkgaModel 		= 2;
 // testeOroloc3D_2 (RunIrace = false): which models run on every truck
-constexpr bool RunCpModels 		= false;   // CP models 0, 1, 2 (and the MILP, 3, with --modelType 3)
-constexpr bool RunBrkga 		= true;    // the BRKGA of BrkgaModel, as model 4
+constexpr bool RunCpModels 		= true;    // CP models 0, 1, 2
+constexpr bool RunMilp 			= false;   // MILP of model 2 (model 3), with RunCpModels and --modelType 3
+constexpr bool RunBrkga 		= false;   // the BRKGA of BrkgaModel, as model 4
 
 // using namespace SCIP_NS;
 
@@ -611,7 +612,7 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
     if constexpr(RunCpModels)
     {
         vetModels = {0, 1, 2};
-        if(input.modelType == 3)
+        if(RunMilp && input.modelType == 3)
             vetModels.push_back(3);
     }
     if constexpr(RunBrkga)
@@ -896,6 +897,7 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
                                                                          : "INFEASIBLE*";
         };
 
+        std::string statusModel1;   // OROLOC_DIAG: model 1 vs model 2 with no moves
         for(int m = 0; m < numModels; ++m)
         {
             const int model = vetModels[m];
@@ -1165,6 +1167,44 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
             else if(model == 4 && BrkgaModel == 2 && strStatus == "FEASIBLE")
                 strObj = std::format("{:.0f}; -; {:.0f}; {}", ga2Res.movement, ga2Res.movement,
                                      ga2Res.movedItems);   // heuristic: no lower bound
+
+            if(model == 1)
+                statusModel1 = strStatus;
+
+            // OROLOC_DIAG=1: model 1 infeasible but model 2 found a loading with no moves, which
+            // is a model 1 solution (it passed the checker at every stop). Model 1 is solved
+            // with that loading fixed: with every constraint, then with one group at a time
+            // (geometry and fragility always on). A group that rejects it is wrong in model 1.
+            if(std::getenv("OROLOC_DIAG") && model == 2 && statusModel1 == "INFEASIBLE" &&
+               strStatus == "FEASIBLE" && multDrop.movedItems == 0)
+            {
+                const std::vector<Array<int, 4>> fixed = multDrop.vetPos0;
+                ContainerLoading::Algorithms::cpFixedLoadingG = &fixed;
+                input.modelType = 1;
+                std::printf("DIAG truck %d: model 1 with the loading of model 2 (no moves)\n", veic);
+                std::printf("DIAG   all constraints: %s\n", solveRelaxed(1, binCp).c_str());
+
+                std::vector<bool> saved;
+                for(const auto &c : vetConstraints)
+                    saved.push_back(*c.flag);
+                for(const auto &c : vetConstraints)
+                    *c.flag = false;
+                std::printf("DIAG   geometry only: %s\n", solveRelaxed(1, binCp).c_str());
+                for(size_t k = 0; k < vetConstraints.size(); ++k)
+                {
+                    if(!saved[k])
+                        continue;
+                    *vetConstraints[k].flag = true;
+                    std::printf("DIAG   only %s: %s\n", vetConstraints[k].name,
+                                solveRelaxed(1, binCp).c_str());
+                    *vetConstraints[k].flag = false;
+                }
+                for(size_t k = 0; k < vetConstraints.size(); ++k)
+                    *vetConstraints[k].flag = saved[k];
+
+                ContainerLoading::Algorithms::cpFixedLoadingG = nullptr;
+                input.modelType = model;
+            }
 
             output += std::format("; {}; {:.4f}", strStatus, tempoCpu);
             if(modelMoves(model))

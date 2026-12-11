@@ -15,6 +15,11 @@ namespace ContainerLoading
 using namespace Model;
 namespace Algorithms
 {
+// Diagnostic (TesteOroloc3D, OROLOC_DIAG=1): when set, ContainerLoadingCP::BuildModel fixes
+// every item to this loading, {x, y, z, rot} per item in mItems order, so Solve answers
+// "is this loading feasible for the model?". nullptr = normal model.
+inline const std::vector<Array<int, 4>> *cpFixedLoadingG = nullptr;
+
 class ContainerLoadingCP
 {
   public:

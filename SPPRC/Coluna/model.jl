@@ -146,7 +146,7 @@ end
 # heuristic there, and these
 # nodes are not counted by maxnumnodes (after_conquer! is not called for them).
 global UseStrongBranching::Bool = true
-const SbNumCandLP = 20
+const SbNumCandLP = parse(Int, get(ENV, "SPPRC_SB_LP", "20"))   # SPPRC_SB_LP overrides
 const SbNumCandCG = 1   # was 2 (2026-12-02: half of the SB child conquers were discarded)
 const SbVerbose   = false   # true = print the score of every candidate
 # Capacity cut rounds in strong-branching phase 2. Coluna does not conquer the chosen
@@ -189,6 +189,7 @@ include(joinpath(@__DIR__, "LpDuals.jl"))        # faster master LP dual reading
 include(joinpath(@__DIR__, "CplexSync.jl"))      # batch deletion when syncing with CPLEX
 include(joinpath(@__DIR__, "CutInsert.jl"))      # faster cut coefficients on the columns
 include(joinpath(@__DIR__, "Timers.jl"))         # extra sections in Coluna's timer table (@ctime)
+include(joinpath(@__DIR__, "SbLpMethod.jl"))     # dual simplex in strong branching phase 1
 include(joinpath(@__DIR__, "Rank1Cuts.jl"))      # rank-1 (subset-row) cuts, non-robust
 include(joinpath(@__DIR__, "NgAugment.jl"))      # dynamic ng-sets (NG_AUGMENT=1)
 include(joinpath(@__DIR__, "EdgeBranching.jl"))  # branching on edges x_ij + x_ji
@@ -335,6 +336,7 @@ function createModel(inst::CvrpData; primalBound::Float64 = Inf)
     timersStart!()                 # Timers.jl (JIT compilation time)
     optimize!(model)
     timersPrint()
+    UseTimers && lpStatsPrint()     # Timers.jl: master LP solves, slow vs fast
 
     println("Time in solveSpprc: ", tSpprc[], " s")
     println("  heuristic: ", tHeur[],  " s in ", nHeur[],  " calls")

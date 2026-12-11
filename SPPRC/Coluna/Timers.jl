@@ -31,6 +31,7 @@ end
 # inside whatever section called it.
 const compileAtStart = Ref(0.0)
 function timersStart!()
+    UseTimers && empty!(lpSolveStats)
     Base.cumulative_compile_timing(true)
     compileAtStart[] = Base.cumulative_compile_time_ns()[1] / 1e9
 end
@@ -139,6 +140,90 @@ end
 function CG.run_colgen_iteration!(ctx::PCtx, phase, stage, env, ip_primal_sol, stab)
     @ctime "iteration" invoke(CG.run_colgen_iteration!, Tuple{Any, Any, Any, Any, Any, Any},
                               ctx, phase, stage, env, ip_primal_sol, stab)
+end
+
+# Inside Coluna's "SolveLpForm" on the master (2026-12-11, to explain ~200 ms per strong
+# branching phase-1 LP): relax integrality (loop over every master variable), the MOI call
+# ("LP solve + sync" = parameters + sync_solver! + CPLEX optimize!), the sync alone, and
+# reading the primal / dual solutions.
+const DwMasterForm = CMP.Formulation{CMP.DwMaster}
+
+function CMP.relax_integrality!(form::DwMasterForm)
+    @ctime "relax integrality" invoke(CMP.relax_integrality!, Tuple{CMP.Formulation}, form)
+end
+
+# Time and simplex iterations of every master solve (lpStatsPrint at the end of the run).
+# (seconds, iterations, rows, cols, CPLEX solution type before the solve, problem type)
+# solntype: 0 none, 1 basic, 2 nonbasic, 3 primal; probtype: 0 LP, 1 MILP
+const lpSolveStats = Tuple{Float64, Int, Int, Int, Int, Int}[]
+
+function cplexState(inner)
+    inner isa CPLEX.Optimizer || return (-1, -1)
+    method = Ref{Cint}(0); stype = Ref{Cint}(0)
+    CPLEX.CPXsolninfo(inner.env, inner.lp, method, stype, C_NULL, C_NULL)
+    return (Int(stype[]), Int(CPLEX.CPXgetprobtype(inner.env, inner.lp)))
+end
+
+function CA.optimize_with_moi!(optimizer::CMP.MoiOptimizer, form::DwMasterForm,
+                               algo::CA.MoiOptimize, result::CA.OptimizationState)
+    stype, ptype = cplexState(CMP.getinner(optimizer))   # before the sync and the solve
+    t0 = time()
+    r = @ctime "LP solve + sync" invoke(CA.optimize_with_moi!,
+                                        Tuple{CMP.MoiOptimizer, CMP.Formulation, CA.MoiOptimize,
+                                              CA.OptimizationState},
+                                        optimizer, form, algo, result)
+    inner = CMP.getinner(optimizer)
+    it   = try Int(MOI.get(inner, MOI.SimplexIterations())) catch; -1 end
+    cols = try Int(MOI.get(inner, MOI.NumberOfVariables())) catch; -1 end
+    rows = try sum(Int(MOI.get(inner, MOI.NumberOfConstraints{MOI.ScalarAffineFunction{Float64}, S}()))
+                   for S in (MOI.GreaterThan{Float64}, MOI.LessThan{Float64}, MOI.EqualTo{Float64}))
+           catch; -1 end
+    push!(lpSolveStats, (time() - t0, it, rows, cols, stype, ptype))
+    return r
+end
+
+function lpStatsPrint()
+    isempty(lpSolveStats) && return
+    for (name, sel) in (("slow (> 50 ms)", s -> s[1] > 0.05), ("fast (<= 50 ms)", s -> s[1] <= 0.05))
+        v = filter(sel, lpSolveStats)
+        isempty(v) && continue
+        avg(f) = round(sum(f, v) / length(v), digits = 1)
+        println("Master LP solves ", name, ": ", length(v), ", avg ", avg(s -> 1000 * s[1]),
+                " ms, avg simplex iterations ", avg(s -> s[2]), ", avg rows ", avg(s -> s[3]),
+                ", avg cols ", avg(s -> s[4]))
+        cnt = Dict{Tuple{Int, Int}, Int}()
+        for s in v
+            cnt[(s[5], s[6])] = get(cnt, (s[5], s[6]), 0) + 1
+        end
+        println("    before the solve (solution type, problem type) => count: ", sort(collect(cnt)))
+    end
+end
+
+# SPPRC_CPLEX_LOG_SB=1: CPLEX log of the first master solves after the root (strong branching
+# phase 1). Set here, after Coluna's MOI.Silent and right before the solve; Coluna resets it.
+const cplexLogSb = get(ENV, "SPPRC_CPLEX_LOG_SB", "0") != "0"
+const cplexLogCount = Ref(0)
+
+function CMP.sync_solver!(optimizer::CMP.MoiOptimizer, f::DwMasterForm)
+    r = @ctime "sync solver" invoke(CMP.sync_solver!, Tuple{CMP.MoiOptimizer, CMP.Formulation},
+                                    optimizer, f)
+    inner = CMP.getinner(optimizer)
+    if cplexLogSb && rootDone[] && cplexLogCount[] < 6 && inner isa CPLEX.Optimizer
+        cplexLogCount[] += 1
+        println("==== CPLEX log, master solve ", cplexLogCount[], " after the root ====")
+        CPLEX.CPXsetintparam(inner.env, CPLEX.CPX_PARAM_SCRIND, 1)
+    end
+    return r
+end
+
+function CMP.get_primal_solutions(form::DwMasterForm, optimizer::CMP.MoiOptimizer)
+    @ctime "read primal sol" invoke(CMP.get_primal_solutions,
+                                    Tuple{CMP.Formulation, CMP.MoiOptimizer}, form, optimizer)
+end
+
+function CMP.get_dual_solutions(form::DwMasterForm, optimizer::CMP.MoiOptimizer)
+    @ctime "read dual sol" invoke(CMP.get_dual_solutions,
+                                  Tuple{CMP.Formulation, CMP.MoiOptimizer}, form, optimizer)
 end
 
 # Master LP (contains Coluna's "SolveLpForm": the rest is Coluna's handling around it).
