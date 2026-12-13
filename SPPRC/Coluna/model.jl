@@ -191,6 +191,7 @@ include(joinpath(@__DIR__, "CplexSync.jl"))      # batch deletion when syncing w
 include(joinpath(@__DIR__, "CutInsert.jl"))      # faster cut coefficients on the columns
 include(joinpath(@__DIR__, "Timers.jl"))         # extra sections in Coluna's timer table (@ctime)
 include(joinpath(@__DIR__, "SbLpMethod.jl"))     # dual simplex in strong branching phase 1
+include(joinpath(@__DIR__, "Diving.jl"))         # diving primal heuristic (root)
 include(joinpath(@__DIR__, "Rank1Cuts.jl"))      # rank-1 (subset-row) cuts, non-robust
 include(joinpath(@__DIR__, "NgAugment.jl"))      # dynamic ng-sets (NG_AUGMENT=1)
 include(joinpath(@__DIR__, "EdgeBranching.jl"))  # branching on edges x_ij + x_ji
@@ -203,6 +204,15 @@ const ColGenSmoothing = 1.0
 colgenHelpersSetSmoothing!(ColGenSmoothing)
 colgenAlgo() = Coluna.Algorithm.ColumnGeneration(
     max_nb_iterations = 1000000,
+    smoothing_stabilization = ColGenSmoothing,
+    redcost_tol = 1E-3
+)
+
+# Column generation of the diving heuristic (Diving.jl): same, but at most DiveMaxColgenIters
+# iterations per re-solve (after a fixing or a backtrack the master can start from an infeasible
+# LP and take very many iterations: E-n101-k8 UB 850 stalled > 6 min, 2026-12-11).
+diveColgenAlgo() = Coluna.Algorithm.ColumnGeneration(
+    max_nb_iterations = DiveMaxColgenIters,
     smoothing_stabilization = ColGenSmoothing,
     redcost_tol = 1E-3
 )
@@ -259,10 +269,14 @@ function createModel(inst::CvrpData; primalBound::Float64 = Inf)
                 # Arguments: algorithm, root_priority, nonroot_priority, frequency,
                 # max_depth, name. Use ParameterizedHeuristic[] to turn it off.
                 # SPPRC_ROOT_HEUR=0: no heuristic (profile 2026-12-11: 6.3 s = 5% of E-n101-k8).
-                primal_heuristics = RootHeuristic ? [Coluna.Algorithm.ParameterizedHeuristic(
-                    Coluna.Algorithm.RestrictedMasterHeuristic(),
-                    1.0, 1.0, 1, 0, "Restricted Master IP")] :
-                    Coluna.Algorithm.ParameterizedHeuristic[],
+                # Diving.jl (SPPRC_DIVING=0 off): after the restricted master IP (priority 0.5).
+                primal_heuristics = vcat(
+                    RootHeuristic ? [Coluna.Algorithm.ParameterizedHeuristic(
+                        Coluna.Algorithm.RestrictedMasterHeuristic(),
+                        1.0, 1.0, 1, 0, "Restricted Master IP")] : Coluna.Algorithm.ParameterizedHeuristic[],
+                    Diving ? [Coluna.Algorithm.ParameterizedHeuristic(
+                        DivingHeuristic(diveColgenAlgo()), 0.5, 0.5, 1, 0, "Diving")] :
+                        Coluna.Algorithm.ParameterizedHeuristic[]),
                 before_cutgen_user_algorithm =
                     Coluna.Algorithm.BeforeCutGenAlgo(CutCleanup(false), "Cut cleanup"),
                 # Set-partitioning MIP over the enumeration pool (Enumeration.jl): closes
@@ -320,6 +334,7 @@ function createModel(inst::CvrpData; primalBound::Float64 = Inf)
     nodeArcFixingReset!()          # NodeArcFixing.jl
     enumerationReset!()            # Enumeration.jl
     sbWarmReset!()                 # SbLpMethod.jl
+    divingReset!()                 # Diving.jl
     columnCleanupReset!()          # ColumnCleanup.jl
     empty!(cutAge)                 # cut ages (CutCleanup.jl)
     colgenHelpersReset!()          # ColGenHelpers.jl
@@ -342,6 +357,7 @@ function createModel(inst::CvrpData; primalBound::Float64 = Inf)
     timersPrint()
     UseTimers && lpStatsPrint()     # Timers.jl: master LP solves, slow vs fast
     sbWarmPrint()                  # SbLpMethod.jl: parent bases in strong branching
+    divingPrint()                  # Diving.jl
 
     println("Time in solveSpprc: ", tSpprc[], " s")
     println("  heuristic: ", tHeur[],  " s in ", nHeur[],  " calls")
@@ -580,6 +596,9 @@ function submitRoutesToColuna(routes::Vector{Vector{Int}}, cbdata, sp_id, model,
     end
     
     for route in routes
+        # Diving.jl: a route forbidden by a backtrack of the dive (only during a dive)
+        !isempty(diveForbiddenRoutes) && route in diveForbiddenRoutes && continue
+
         # Build arcs for the route: (0, 1), (1, 2), (2, 0)
         sol_vars = [x[sp_id, (route[k], route[k + 1])] for k in 1:(length(route) - 1)]
         sol_vals = fill(1.0, length(sol_vars))
@@ -650,6 +669,12 @@ function pricing_callback_heuristic(cbdata, model, x)
     nHeur[]  += 1
 
     
+    if numGeneratedRoutes == 0 && diveActive[] && !diveExact[]
+        # Diving.jl: heuristic pricing only during a dive (no columns: the dive's colgen stops)
+        MOI.submit(model, BD.PricingDualBound(cbdata), -Inf)
+        return
+    end
+
     if numGeneratedRoutes == 0
         printInfo && println("--> Running exact pricing")
         exact = true

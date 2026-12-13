@@ -69,6 +69,10 @@ const nNodeFixSkipped = Ref(0)   # calls skipped (LP value did not rise enough)
 # Called from CutCleanup.run! with the node's conquer output.
 function nodeArcFixing!(conquer_output)
     ArcFixing || return
+    # Coluna's incumbent (heuristics, pool MIP, tree): a real solution, so the gaps of the arc
+    # fixing, the enumeration and the pool shrink with it (ubArcFixing starts at primalBound).
+    pbColuna = Coluna.ColunaBase.getvalue(ClA.get_ip_primal_bound(conquer_output))
+    isfinite(pbColuna) && (ubArcFixing[] = min(ubArcFixing[], pbColuna))
     UB  = ubEff()                 # UB - 1 with integer costs (model.jl)
     zLP = Coluna.ColunaBase.getvalue(ClA.get_lp_primal_bound(conquer_output))
     # Not finite, or the node will be pruned (zLP >= UB): a negative gap would remove

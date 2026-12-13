@@ -46,9 +46,9 @@ constexpr bool PrintBrkgaStat 	= false;
 //   2 = BRKGA of model 2 (GA2.cpp): feasible at every stop, the items can move.
 constexpr int  BrkgaModel 		= 2;
 // testeOroloc3D_2 (RunIrace = false): which models run on every truck
-constexpr bool RunCpModels 		= true;    // CP models 0, 1, 2
+constexpr bool RunCpModels 		= false;   // CP models 0, 1, 2
 constexpr bool RunMilp 			= false;   // MILP of model 2 (model 3), with RunCpModels and --modelType 3
-constexpr bool RunBrkga 		= false;   // the BRKGA of BrkgaModel, as model 4
+constexpr bool RunBrkga 		= true;    // the BRKGA of BrkgaModel, as model 4
 
 // using namespace SCIP_NS;
 
@@ -675,10 +675,13 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
     if constexpr(!RunIrace)
     {
         std::cout << "Veic: " << instanciaG.vetDimVeiculo << "\n";
-        // New file: the date of the run (local time), then the header
-        const std::time_t now = std::time(nullptr);
+        // New file: the date of the run = the name of the output folder (e.g. Testes/13_12_2026
+        // -> 13_12_2026; a trailing '/' is ignored), then the header
+        std::filesystem::path outPath(input.strOutputFolder);
+        if(outPath.filename().empty())
+            outPath = outPath.parent_path();
         std::ostringstream strDate;
-        strDate << "Date: " << std::put_time(std::localtime(&now), "%Y-%m-%d %H:%M:%S");
+        strDate << "Date: " << outPath.filename().string();
         if(!std::filesystem::exists(summaryFile))
         {
             appendToFile(summaryFile, strDate.str());
@@ -1557,17 +1560,20 @@ void TesteOroloc3D_NS::writeSoltionOroloc2(const SolucaoNS::Solucao     &solutio
 {
 
     std::ofstream file(input.strOutputFolder+"/CSV/" + input.strInst + "_" + out + ".csv");
-    file << "item_id; truck_id; unload; px; py; pz; dx; dy; dz; stop\n";
+    // rot: rotation of the item (0 = none, 1 = around the vertical axis); changed: 1 if the
+    // position or the rotation differs from the previous stop (models where the items move)
+    file << "item_id; truck_id; unload; px; py; pz; dx; dy; dz; stop; rot; changed\n";
 
     // One row: item, truck, route position of its customer, position, rotated size, stop
     auto writeRow = [&](int itemId, int truck, int j, double px, double py, double pz, int rot,
-                        int stop) {
+                        int stop, int changed) {
         const InstanceNS::Rotation r = (InstanceNS::Rotation)rot;
-        file << std::format("{}; {}; {}; {:.2f}; {:.2f}; {:.2f}; {:.2f}; {:.2f}; {:.2f}; {}\n",
+        file << std::format("{}; {}; {}; {:.2f}; {:.2f}; {:.2f}; {:.2f}; {:.2f}; {:.2f}; {}; {}; {}\n",
                             instanciaG.vetItens[itemId].oroloc3D_item_id_str, truck, j, px, py,
                             pz, instanciaG.vetItens[itemId].getDimRotacionada(0, r),
                             instanciaG.vetItens[itemId].getDimRotacionada(1, r),
-                            instanciaG.vetItens[itemId].getDimRotacionada(2, r), stop);
+                            instanciaG.vetItens[itemId].getDimRotacionada(2, r), stop, rot,
+                            changed);
     };
 
     for(int i = 0; i < solution.vetRota.size(); ++i)
@@ -1583,7 +1589,19 @@ void TesteOroloc3D_NS::writeSoltionOroloc2(const SolucaoNS::Solucao     &solutio
                 for(int j = (route.numPos - 1); j >= 0; --j)
                     for(const std::array<int, 5> &it : stops[s])
                         if(instanciaG.vetItens[it[0]].customer == route.vetRota[j])
-                            writeRow(it[0], i + 1, j, it[1], it[2], it[3], it[4], s);
+                        {
+                            // same item at the previous stop: moved or rotated?
+                            int changed = 0;
+                            if(s > 0)
+                                for(const std::array<int, 5> &prev : stops[s - 1])
+                                    if(prev[0] == it[0])
+                                    {
+                                        changed = (prev[1] != it[1] || prev[2] != it[2] ||
+                                                   prev[3] != it[3] || prev[4] != it[4]);
+                                        break;
+                                    }
+                            writeRow(it[0], i + 1, j, it[1], it[2], it[3], it[4], s, changed);
+                        }
             continue;
         }
 
@@ -1609,7 +1627,7 @@ void TesteOroloc3D_NS::writeSoltionOroloc2(const SolucaoNS::Solucao     &solutio
                     // one loading for the whole route: stop 0
                     writeRow(itemId, i + 1, j, bin.vetPosItem[t].vetDim[0],
                              bin.vetPosItem[t].vetDim[1], bin.vetPosItem[t].vetDim[2],
-                             (int)bin.vetRotacao[t], 0);
+                             (int)bin.vetRotacao[t], 0, 0);
 
                     /*
                     vetPos.push_back({px, py, pz, dx, dy, dz});
