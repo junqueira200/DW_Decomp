@@ -167,8 +167,26 @@ constexpr bool BidirBackwardFullCheck = false;
 // Exact (forward-only) labeling keeps every negative route at the destination (no
 // dominance there), so up to NumMaxSolSubProb routes go back per exact call.
 constexpr bool ExactDestKeepAll = true;
-// Set by bidirectionalAlgorithm on each call (exact && ExactDestKeepAll).
+// Set by bidirectionalAlgorithm on each call (exact ? ExactDestKeepAll : HeurDestKeepAllG).
 inline bool destNoDominanceG = false;
+
+// Heuristic labeling, the same as ExactDestKeepAll (2026-12-14): no dominance among the
+// complete routes at the destination. With dominance there, a route was removed by any
+// route with a lower (or equal) reduced cost and load, whatever customers it visits, so
+// only the Pareto front (rc, load) came back: few columns. Env SPPRC_HEUR_KEEPALL=0: off.
+inline bool HeurDestKeepAllG = true;
+// With HeurDestKeepAllG the destination fills fast, so the stop rule of the heuristic
+// (destination holds HeurMaxSolSubProb routes) would return the first routes found, not
+// the best ones. It stops instead at HeurStopDestRoutesG routes at the destination;
+// 0 = never (each stage runs to the end). Env SPPRC_HEUR_STOP.
+inline int HeurStopDestRoutesG = 0;
+// Similarity filter of the heuristic output: the routes at the destination are taken by
+// reduced cost (best first) and a route is skipped if it shares at least
+// HeurMaxSimilarityG * max(|A|, |B|) customers with a route already taken (near-duplicate),
+// until HeurMaxSolSubProb routes. > 1 = off. Env SPPRC_HEUR_SIM.
+inline double HeurMaxSimilarityG = 0.8;
+// Statistics of the filter: routes at the destination seen, routes skipped.
+inline int64_t heurFilterSeenG = 0, heurFilterSkippedG = 0;
 
 // Exact pricing: prune labels with the completion bound (matDp). false = no completion
 // bound in the exact labeling (forward and backward runs); test only.

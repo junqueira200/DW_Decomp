@@ -24,6 +24,8 @@ ClB.storage_unit(::Type{ArcFixUnit}, _) = ArcFixUnit()
 # at every call (few calls, and its arcs are removed in the whole tree).
 const NodeFixMinRise = 0.5
 const lastFixZLP     = Ref(-Inf)            # LP value of the last fixing (current branch)
+const lastRootFixUB  = Ref(Inf)             # UB of the last fixing at the root (RootArcFixing.jl)
+const noUbWarned     = Ref(false)           # "no UB yet" printed once
 
 struct ArcFixRecord <: ClB.AbstractRecord
     removed::BitVector                      # copy, never the live vector
@@ -77,6 +79,11 @@ function nodeArcFixing!(conquer_output)
     zLP = Coluna.ColunaBase.getvalue(ClA.get_lp_primal_bound(conquer_output))
     # Not finite, or the node will be pruned (zLP >= UB): a negative gap would remove
     # every arc, so do nothing.
+    if !isfinite(UB) && !noUbWarned[]
+        noUbWarned[] = true
+        (printInfo || PrintArcFixing) &&
+            println("arc fixing: no UB yet (primalBound = Inf): waits for a primal solution")
+    end
     (isfinite(UB) && isfinite(zLP) && zLP < UB) || return
     # Subtree with an enumeration pool: the pricing uses the pool, so no arc fixing run;
     # the pool is filtered with the node's gap (Enumeration.jl).
@@ -89,6 +96,7 @@ function nodeArcFixing!(conquer_output)
         return
     end
     newly = fixArcs(zLP, inst)
+    rootDone[] || (lastRootFixUB[] = ubArcFixing[])
     nodeEnumeration!(zLP, lastFixGap[])    # Enumeration.jl: same gap and duals
     lastFixZLP[] = zLP
     nNodeFixCalls[]   += 1
@@ -98,7 +106,8 @@ function nodeArcFixing!(conquer_output)
 end
 
 nodeArcFixingReset!() = (nNodeFixCalls[] = 0; nNodeFixRemoved[] = 0; maxNodeRemoved[] = 0;
-                         nNodeFixSkipped[] = 0; lastFixZLP[] = -Inf; nFixReruns[] = 0; nothing)
+                         nNodeFixSkipped[] = 0; lastFixZLP[] = -Inf; nFixReruns[] = 0;
+                         lastRootFixUB[] = Inf; noUbWarned[] = false; nothing)
 nodeArcFixingPrint() = println("Node arc fixing: ", nNodeFixCalls[], " calls (", nNodeFixSkipped[],
     " skipped), ",
     nNodeFixRemoved[], " arcs removed in total, at most ", maxNodeRemoved[], " at a node, ",

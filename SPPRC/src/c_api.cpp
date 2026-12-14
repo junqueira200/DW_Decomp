@@ -352,6 +352,17 @@ int solveSpprc(double*	reducedCosts,
     return numSol;
 }
 
+// Similarity filter of the heuristic output (HeurMaxSimilarityG): destination routes seen
+// and skipped since the last reset.
+extern "C"
+void getHeurFilterStats(long long *seen, long long *skipped, int reset)
+{
+    *seen    = heurFilterSeenG;
+    *skipped = heurFilterSkippedG;
+    if(reset)
+        heurFilterSeenG = heurFilterSkippedG = 0;
+}
+
 extern "C"
 double fixArcsSpprc(double* reducedCosts, double gap, double* arcMinOut)
 {

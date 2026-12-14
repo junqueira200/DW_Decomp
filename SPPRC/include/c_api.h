@@ -46,6 +46,10 @@ extern "C"
                    int		exact,
                    int*     isComplete);      // out: 1 = exact search finished
 
+    // Heuristic output filter (similar routes skipped): destination routes seen and
+    // skipped since the last reset (reset != 0 zeroes the counters).
+    void getHeurFilterStats(long long* seen, long long* skipped, int reset);
+
     // Reduced-cost arc fixing. reducedCosts: n*n, same layout as solveSpprc.
     // arcMinOut[i*n+j] = lower bound on the reduced cost of any route using (i,j)
     // (Inf if no route with value < gap uses it). Returns the min route reduced cost.

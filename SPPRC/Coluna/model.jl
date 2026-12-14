@@ -65,6 +65,7 @@ global checkSpBounds::Bool = false
 const tSpprc = Ref(0.0)
 # Time and number of calls of solveSpprc, split by heuristic / exact labeling
 const tHeur  = Ref(0.0); const nHeur  = Ref(0)
+const colsHeur = Ref(0)      # columns returned by the heuristic labeling (before Coluna)
 const tExact = Ref(0.0); const nExact = Ref(0)
 const tLastExact = Ref(0.0)   # time of the last exact call (cut stop rule, Rank1Cuts.jl)
 
@@ -147,6 +148,12 @@ end
 # nodes are not counted by maxnumnodes (after_conquer! is not called for them).
 global UseStrongBranching::Bool = true
 const RootHeuristic = get(ENV, "SPPRC_ROOT_HEUR", "1") != "0"   # restricted master IP at the root
+# Second restricted master IP at the root, after the dive (2026-12-14): the dive adds many
+# columns near the optimum (E-n101-k8 without a UB: LP 816-817 at depths 4-8, optimum 815)
+# while the first master IP, before the dive, found nothing. SPPRC_ROOT_HEUR2=0 off; CPLEX
+# time limit SPPRC_ROOT_HEUR2_TIME seconds (Coluna's default for the first one: 600).
+const RootHeuristic2     = get(ENV, "SPPRC_ROOT_HEUR2", "1") != "0"
+const RootHeuristic2Time = parse(Int, get(ENV, "SPPRC_ROOT_HEUR2_TIME", "60"))
 const SbNumCandLP = parse(Int, get(ENV, "SPPRC_SB_LP", "20"))   # SPPRC_SB_LP overrides
 const SbNumCandCG = 1   # was 2 (2026-12-02: half of the SB child conquers were discarded)
 const SbVerbose   = false   # true = print the score of every candidate
@@ -192,6 +199,7 @@ include(joinpath(@__DIR__, "CutInsert.jl"))      # faster cut coefficients on th
 include(joinpath(@__DIR__, "Timers.jl"))         # extra sections in Coluna's timer table (@ctime)
 include(joinpath(@__DIR__, "SbLpMethod.jl"))     # dual simplex in strong branching phase 1
 include(joinpath(@__DIR__, "Diving.jl"))         # diving primal heuristic (root)
+include(joinpath(@__DIR__, "RootArcFixing.jl"))  # root arc fixing after the heuristics (new UB)
 include(joinpath(@__DIR__, "Rank1Cuts.jl"))      # rank-1 (subset-row) cuts, non-robust
 include(joinpath(@__DIR__, "NgAugment.jl"))      # dynamic ng-sets (NG_AUGMENT=1)
 include(joinpath(@__DIR__, "EdgeBranching.jl"))  # branching on edges x_ij + x_ji
@@ -276,6 +284,20 @@ function createModel(inst::CvrpData; primalBound::Float64 = Inf)
                         1.0, 1.0, 1, 0, "Restricted Master IP")] : Coluna.Algorithm.ParameterizedHeuristic[],
                     Diving ? [Coluna.Algorithm.ParameterizedHeuristic(
                         DivingHeuristic(diveColgenAlgo()), 0.5, 0.5, 1, 0, "Diving")] :
+                        Coluna.Algorithm.ParameterizedHeuristic[],
+                    # Second restricted master IP, after the dive (priority 0.3), on the columns
+                    # the dive generated.
+                    (RootHeuristic2 && Diving) ? [Coluna.Algorithm.ParameterizedHeuristic(
+                        Coluna.Algorithm.RestrictedMasterHeuristic(
+                            solve_ip_form_alg = Coluna.Algorithm.SolveIpForm(
+                                moi_params = Coluna.Algorithm.MoiOptimize(
+                                    get_dual_bound = false, time_limit = RootHeuristic2Time))),
+                        0.3, 0.3, 1, 0, "Restricted Master IP (after diving)")] :
+                        Coluna.Algorithm.ParameterizedHeuristic[],
+                    # RootArcFixing.jl: last (priority 0.1): arc fixing + enumeration with the
+                    # UB found by the heuristics above, before the pool MIP (node finalizer).
+                    RootArcFixAfterHeur ? [Coluna.Algorithm.ParameterizedHeuristic(
+                        RootArcFixingAlgo(colgenAlgo()), 0.1, 0.1, 1, 0, "Root arc fixing")] :
                         Coluna.Algorithm.ParameterizedHeuristic[]),
                 before_cutgen_user_algorithm =
                     Coluna.Algorithm.BeforeCutGenAlgo(CutCleanup(false), "Cut cleanup"),
@@ -335,6 +357,7 @@ function createModel(inst::CvrpData; primalBound::Float64 = Inf)
     enumerationReset!()            # Enumeration.jl
     sbWarmReset!()                 # SbLpMethod.jl
     divingReset!()                 # Diving.jl
+    rootArcFixingReset!()          # RootArcFixing.jl
     columnCleanupReset!()          # ColumnCleanup.jl
     empty!(cutAge)                 # cut ages (CutCleanup.jl)
     colgenHelpersReset!()          # ColGenHelpers.jl
@@ -358,9 +381,15 @@ function createModel(inst::CvrpData; primalBound::Float64 = Inf)
     UseTimers && lpStatsPrint()     # Timers.jl: master LP solves, slow vs fast
     sbWarmPrint()                  # SbLpMethod.jl: parent bases in strong branching
     divingPrint()                  # Diving.jl
+    rootArcFixingPrint()           # RootArcFixing.jl
 
     println("Time in solveSpprc: ", tSpprc[], " s")
-    println("  heuristic: ", tHeur[],  " s in ", nHeur[],  " calls")
+    println("  heuristic: ", tHeur[],  " s in ", nHeur[],  " calls, ", colsHeur[], " columns (",
+            round(colsHeur[] / max(nHeur[], 1), digits = 1), " per call)")
+    let seen = Ref{Clonglong}(0), skipped = Ref{Clonglong}(0)
+        ccall((:getHeurFilterStats, LIB), Cvoid, (Ref{Clonglong}, Ref{Clonglong}, Cint), seen, skipped, 1)
+        seen[] > 0 && println("  heuristic filter: ", skipped[], " of ", seen[], " routes skipped as similar")
+    end
     println("  exact:     ", tExact[], " s in ", nExact[], " calls")
     println("Time in arc fixing: ", tFixing[], " s")
     nodeArcFixingPrint()
@@ -441,6 +470,8 @@ end
 # run: first run with r* = -FixRcTol; if the run finds r* < -FixRcTol, run again with the
 # larger gap. zLP = LP value of the current node. Returns the number of arcs removed.
 const nFixReruns = Ref(0)
+# One line per arc fixing run (zLP, gap, arcs removed). SPPRC_ARCFIX_PRINT=0: only the summary.
+const PrintArcFixing = get(ENV, "SPPRC_ARCFIX_PRINT", "1") != "0"
 const lastFixGap = Ref(NaN)   # gap of the last fixArcs call (NaN: no valid gap); Enumeration.jl
 
 function fixArcs(zLP, inst)
@@ -463,7 +494,7 @@ function fixArcs(zLP, inst)
         nFixReruns[] += 1
         tFixing[] += t
         if minRouteRc2 < minRouteRc - 1e-6       # cannot happen (same duals, exact runs)
-            printInfo && println("arc fixing skipped: min route rc ", minRouteRc2, " < ", minRouteRc)
+            (printInfo || PrintArcFixing) && println("arc fixing skipped: min route rc ", minRouteRc2, " < ", minRouteRc)
             return 0
         end
     else
@@ -478,7 +509,7 @@ function fixArcs(zLP, inst)
             newly += 1
         end
     end
-    printInfo && println("arc fixing: zLP = ", round(zLP, digits = 2), ", gap = ", round(gap, digits = 2),
+    (printInfo || PrintArcFixing) && println("arc fixing: zLP = ", round(zLP, digits = 2), ", gap = ", round(gap, digits = 2),
             ", removed ", newly, " (total ", count(removedArcs), " of ", n*(n - 1), ") in ",
             round(t, digits = 3), " s")
     return newly
@@ -667,6 +698,7 @@ function pricing_callback_heuristic(cbdata, model, x)
     tSpprc[] += tCall
     tHeur[]  += tCall
     nHeur[]  += 1
+    colsHeur[] += numGeneratedRoutes
 
     
     if numGeneratedRoutes == 0 && diveActive[] && !diveExact[]

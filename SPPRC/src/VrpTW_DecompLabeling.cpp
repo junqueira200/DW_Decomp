@@ -45,6 +45,12 @@ VrpTW_DecompLabelingNS::VrpLabelingSubProb::VrpLabelingSubProb(
         AdaptiveRcBucketsG = std::string(e) != "0";
     if(const char *e = std::getenv("SPPRC_RC_PRINT"))
         PrintRcBucketsG = std::string(e) == "1";
+    if(const char *e = std::getenv("SPPRC_HEUR_KEEPALL"))
+        HeurDestKeepAllG = std::string(e) != "0";
+    if(const char *e = std::getenv("SPPRC_HEUR_STOP"))
+        HeurStopDestRoutesG = std::atoi(e);
+    if(const char *e = std::getenv("SPPRC_HEUR_SIM"))
+        HeurMaxSimilarityG = std::atof(e);
 
     vetStepSize[0].stepSize = 500.0; // 200
     vetStepSize[0].start = -1000;       // -500

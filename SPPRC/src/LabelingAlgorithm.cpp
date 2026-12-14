@@ -21,6 +21,8 @@
 #include "LowerBound.h"
 #include "MemoryPool.h"
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <list>
 #include "Aux.h"
@@ -418,8 +420,8 @@ bool LabelingAlgorithmNS::
 
     labelPtr = nullptr;
     labelBackwardPtr = nullptr;
-    // TEST (ExactDestKeepAll): no dominance among complete routes in exact calls.
-    destNoDominanceG = exact && ExactDestKeepAll && !fixing && !enumData;
+    // No dominance among complete routes (ExactDestKeepAll, HeurDestKeepAllG).
+    destNoDominanceG = (exact ? ExactDestKeepAll : HeurDestKeepAllG) && !fixing && !enumData;
 
     int    numIt = 0;
     int    maxSize = 0;
@@ -481,6 +483,9 @@ bool LabelingAlgorithmNS::
         // the end returns more columns per call and needs fewer colgen iterations;
         // roots E-n76 13.8 -> 12.1 s, E-n101 44.1 -> 40.2 s; E-n76 4-min tree DB
         // 673.17 -> 673.28.)
+        // Keep-all destination (HeurDestKeepAllG): HeurStopDestRoutesG (0 = never).
+        if(destNoDominanceG)
+            return HeurStopDestRoutesG > 0 && sizeMatForwardDest >= HeurStopDestRoutesG;
         if(sizeMatForwardDest >= std::min(maxSol, HeurMaxSolSubProb))
             return true;
 
@@ -981,13 +986,61 @@ bool LabelingAlgorithmNS::
         const int maxOut = exact ? maxSol : std::min(maxSol, HeurMaxSolSubProb);
         numSol = std::min(lData.vetMatBucketForward[dest].mat(0, 0).sizeVetPtrLabel, maxOut);
 
+        // Heuristic with a keep-all destination: the bucket is sorted by reduced cost; the
+        // routes are taken best first, skipping near-duplicates of a route already taken
+        // (HeurMaxSimilarityG), and moved to the front of the bucket for the output below.
+        if(!exact && destNoDominanceG && HeurMaxSimilarityG <= 1.0)
+        {
+            Bucket &db = lData.vetMatBucketForward[dest].mat(0, 0);
+            constexpr int W = (NumMaxCust + 63) / 64;
+            using Bits = std::array<uint64_t, W>;
+            static std::vector<Bits> taken;
+            static std::vector<int>  takenSize;
+            taken.clear();
+            takenSize.clear();
+
+            int numTaken = 0;
+            for(int l = 0; l < db.sizeVetPtrLabel && numTaken < maxOut; ++l)
+            {
+                Label *label = db.vetPtrLabel[l];
+                Bits bits{};
+                int  size = 0;
+                for(Label *lb = label->ptrLabel; lb; lb = lb->ptrLabel)
+                    if(lb->cust > 0 && lb->cust < dest)
+                    {
+                        bits[lb->cust >> 6] |= uint64_t(1) << (lb->cust & 63);
+                        ++size;
+                    }
+                ++heurFilterSeenG;
+
+                bool similar = false;
+                for(size_t t = 0; t < taken.size() && !similar; ++t)
+                {
+                    int common = 0;
+                    for(int w = 0; w < W; ++w)
+                        common += std::popcount(bits[w] & taken[t][w]);
+                    similar = common >= HeurMaxSimilarityG * std::max(size, takenSize[t]);
+                }
+                if(similar)
+                {
+                    ++heurFilterSkippedG;
+                    continue;
+                }
+                taken.push_back(bits);
+                takenSize.push_back(size);
+                std::swap(db.vetPtrLabel[numTaken], db.vetPtrLabel[l]);   // keeps order of taken
+                ++numTaken;
+            }
+            numSol = numTaken;
+        }
+
         auto getReducedCost = [](Label* label)->double{return label->vetResources[0];};
         auto getNLabel = [&](int n)->Label*
         {return lData.vetMatBucketForward[dest].mat(0, 0).vetPtrLabel[n];};
 
         int size = lData.vetMatBucketForward[dest].mat(0, 0).sizeVetPtrLabel;
 
-        if(size > maxOut)
+        if(size > maxOut && !(destNoDominanceG && !exact))   // keep-all: already sorted
         {
             int 	indexBest = 0;
             double 	valueBest = getReducedCost(getNLabel(0));
