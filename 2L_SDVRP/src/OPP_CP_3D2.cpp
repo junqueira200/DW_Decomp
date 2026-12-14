@@ -812,6 +812,21 @@ void ContainerLoadingCP_MultDrop::CreateItemOrientations()
             mModelCP.AddExactlyOne(mOrientation[s][i]);
         }
     }
+
+    // input.model2OnlyOneRot: each item keeps the orientation of stop 0 at every stop it is in
+    // the vehicle (it may still change position). Item i is on board at s = 0..pos_i, so
+    // linking consecutive stops is enough.
+    if(input.model2OnlyOneRot)
+    {
+        for(int s = 1; s < numStops; ++s)
+        {
+            for(int i : vetOfStops[s])
+            {
+                for(size_t o = 0; o < mItemOrientations.size(); ++o)
+                    mModelCP.AddEquality(mOrientation[s][i][o], mOrientation[s - 1][i][o]);
+            }
+        }
+    }
 }
 
 /// Fragility of items

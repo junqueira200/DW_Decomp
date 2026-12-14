@@ -10,19 +10,20 @@ mkdir -p $1/CSV $1/Plot
 cp -r build2 $1
 EXEC=$1/build2/2L_SDVRP_MILP_Main/2L_SDVRP_MILP_Main
 #echo $EXECC
-# Every truck runs the BRKGA of model 2 (feasible at every stop, items may change position;
-# TesteOroloc3D.cpp: RunIrace = false, BrkgaModel = 2, RunBrkga = true, RunCpModels = false,
-# RunMilp = false). Use a RELATIVE folder without spaces (e.g. Testes/13_12_2026): the commands
-# below run ./$EXEC. The program writes:
+# Every truck runs CP model 2 (feasible at every stop, items may change position; with
+# input.model2OnlyOneRot each item keeps its stop-0 rotation). TesteOroloc3D.cpp: RunIrace = false,
+# RunCpModels = true, CpModels = {2}, RunMilp = false, RunBrkga = false. Use a RELATIVE folder
+# without spaces (e.g. Testes/13_12_2026): the commands below run ./$EXEC. The program writes:
 #   $1/oroloc3D.csv: first line "Date: <name of the folder $1>" (when the file is created), then
-#       the header "Inst; Seed; TruckId; NumberOfItems; BRKGA2_Status; BRKGA2_Time;
-#       BRKGA2_Objective; BRKGA2_LB; BRKGA2_UB; BRKGA2_MovedItems" and one line per truck
-#       (Status: FEASIBLE, NOT_FOUND or INFEASIBLE*; Objective = total movement);
-#   $1/CSV/<inst>_brkga2.csv: "item_id; truck_id; unload; px; py; pz; dx; dy; dz; stop; rot;
+#       the header "Inst; Seed; TruckId; NumberOfItems; M2_Status; M2_Time; M2_Objective; M2_LB;
+#       M2_UB; M2_MovedItems" and one line per truck (Objective = total movement);
+#   $1/orolocInfeasible.csv: for trucks where model 2 is INFEASIBLE, the constraints whose
+#       removal makes it feasible;
+#   $1/CSV/<inst>_model2.csv: "item_id; truck_id; unload; px; py; pz; dx; dy; dz; stop; rot;
 #       changed": one block per stop with every item on board (truck_id = TruckId + 1);
-#       rot = rotation (0 none, 1 around the vertical axis); changed = 1 if the position or the
-#       rotation differs from the previous stop. Trucks without a BRKGA loading: stop 0 only;
-#   $1/Plot/Brkga2/<inst>.txt: the loading in the Oroloc3D format.
+#       changed = 1 if the position or the rotation differs from the previous stop;
+#   $1/Plot/Model2/<inst>.txt: the loading at stop 0 in the Oroloc3D format.
+# CONFIG holds BRKGA parameters too (not used by the CP model).
 # CONFIG: irace model 2, configuration 16 (tuning/V2/iraceModel2.log).
 
 #CONFIG="--compactness 0.8 --axleWeights 0.37 --support 0.12 --lifo 0.53 --itemsNotPacked 0.62 --loadBalancing 0.92 --gaDiscard 0.15 --gaElite 0.18 --gaIslands 4 --gaMigrInterval 72 --gaMigtRate 0.02 --gaInherit 0.72"

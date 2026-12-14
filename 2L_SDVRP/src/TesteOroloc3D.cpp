@@ -46,9 +46,10 @@ constexpr bool PrintBrkgaStat 	= false;
 //   2 = BRKGA of model 2 (GA2.cpp): feasible at every stop, the items can move.
 constexpr int  BrkgaModel 		= 2;
 // testeOroloc3D_2 (RunIrace = false): which models run on every truck
-constexpr bool RunCpModels 		= false;   // CP models 0, 1, 2
+constexpr bool RunCpModels 		= true;    // the CP models listed in CpModels
+constexpr int  CpModels[]		= {2};     // subset of {0, 1, 2}, in this order
 constexpr bool RunMilp 			= false;   // MILP of model 2 (model 3), with RunCpModels and --modelType 3
-constexpr bool RunBrkga 		= true;    // the BRKGA of BrkgaModel, as model 4
+constexpr bool RunBrkga 		= false;   // the BRKGA of BrkgaModel, as model 4
 
 // using namespace SCIP_NS;
 
@@ -611,7 +612,7 @@ void TesteOroloc3D_NS::testeOroloc3D_2()
     std::vector<int> vetModels;
     if constexpr(RunCpModels)
     {
-        vetModels = {0, 1, 2};
+        vetModels.assign(std::begin(CpModels), std::end(CpModels));
         if(RunMilp && input.modelType == 3)
             vetModels.push_back(3);
     }

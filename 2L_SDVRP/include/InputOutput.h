@@ -67,6 +67,7 @@ class Input
     bool        fragility 					= true;
     bool        useCm 						= true;
     bool		useTopItem					= false;
+    bool		model2OnlyOneRot			= true;
     // 0 valid only in the beginning; 1 valid at all stops, without change positions;
     // 2 valid at all stops with change in positions
     int			modelType					= 1;
